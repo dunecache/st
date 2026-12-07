@@ -1889,6 +1889,12 @@ xsetmode(int set, unsigned int flags)
 		redraw();
 }
 
+int
+xgetmode(unsigned int flag)
+{
+	return (win.mode & flag) ? 1 : 0;
+}
+
 void
 xsynchint(int on)
 {
