@@ -27,6 +27,9 @@ LIBS = -L$(X11LIB) -lm -lrt -lX11 -lutil -lXft -lgd \
        `$(PKG_CONFIG) --libs harfbuzz`
 
 # flags
+# scrollback size (lines); each line costs cols*16 bytes, so the default 2000
+# is ~2.56 MB at 80 cols / ~6.4 MB at 200 cols. must be >= window rows.
+#CPPFLAGS += -DHISTSIZE=2000
 STCPPFLAGS = -DVERSION=\"$(VERSION)\" -DICON=\"$(ICONPREFIX)/$(ICONNAME)\" -D_XOPEN_SOURCE=600
 STCFLAGS = -O2 $(INCS) $(STCPPFLAGS) $(CPPFLAGS) $(CFLAGS)
 STLDFLAGS = $(LIBS) $(LDFLAGS)
