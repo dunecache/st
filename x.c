@@ -366,7 +366,7 @@ zoomreset(const Arg *arg)
 int
 evcol(XEvent *e)
 {
-	int x = e->xbutton.x - borderpx;
+	int x = e->xbutton.x - borderpx - wmactiveox();
 	LIMIT(x, 0, win.tw - 1);
 	return x / win.cw;
 }
@@ -374,7 +374,7 @@ evcol(XEvent *e)
 int
 evrow(XEvent *e)
 {
-	int y = e->xbutton.y - borderpx;
+	int y = e->xbutton.y - borderpx - wmactiveoy();
 	LIMIT(y, 0, win.th - 1);
 	return y / win.ch;
 }
@@ -470,6 +470,12 @@ bpress(XEvent *e)
 	MouseShortcut *ms;
 	MouseKey *mk;
 	int snap;
+	WmNode *hit;
+
+	if ((hit = wmatpoint(e->xbutton.x - borderpx,
+			e->xbutton.y - borderpx)) != NULL &&
+			hit->pane != wmactivepane())
+		wmactivate(hit->pane);
 
 	if (IS_SET(MODE_MOUSE) && !(e->xbutton.state & forceselmod)) {
 		mousereport(e);

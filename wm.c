@@ -378,7 +378,7 @@ wmatpoint(int x, int y)
 {
 	WmRect full = { 0, 0, wmwidth, wmheight };
 	WmRect rs[64];
-	WmNode *leaves[64], *stack[64];
+	WmNode *leaves_[64], *stack[64];
 	int n, i, sp = 0, k = 0;
 
 	n = wmrects(curtab()->root, full, rs, 64);
@@ -386,7 +386,7 @@ wmatpoint(int x, int y)
 	while (sp > 0) {
 		WmNode *nd = stack[--sp];
 		if (!nd->a && !nd->b) {
-			if (k < 64) leaves[k++] = nd;
+			if (k < 64) leaves_[k++] = nd;
 		} else {
 			if (nd->b) stack[sp++] = nd->b;
 			if (nd->a) stack[sp++] = nd->a;
@@ -395,7 +395,44 @@ wmatpoint(int x, int y)
 	for (i = 0; i < n && i < k; i++) {
 		if (x >= rs[i].x && x < rs[i].x + rs[i].w &&
 		    y >= rs[i].y && y < rs[i].y + rs[i].h)
-			return leaves[i];
+			return leaves_[i];
 	}
 	return NULL;
+}
+
+static WmRect
+activerect(void)
+{
+	WmRect full = { 0, 0, wmwidth, wmheight };
+	WmRect rs[64];
+	WmNode *leaves_[64], *stack[64];
+	int n, i, sp = 0, k = 0;
+
+	n = wmrects(curtab()->root, full, rs, 64);
+	stack[sp++] = curtab()->root;
+	while (sp > 0) {
+		WmNode *nd = stack[--sp];
+		if (!nd->a && !nd->b) {
+			if (k < 64) leaves_[k++] = nd;
+		} else {
+			if (nd->b) stack[sp++] = nd->b;
+			if (nd->a) stack[sp++] = nd->a;
+		}
+	}
+	for (i = 0; i < n && i < k; i++)
+		if (leaves_[i]->pane == wmpane)
+			return rs[i];
+	return (WmRect){0, 0, 0, 0};
+}
+
+int
+wmactiveox(void)
+{
+	return activerect().x;
+}
+
+int
+wmactiveoy(void)
+{
+	return activerect().y;
 }

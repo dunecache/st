@@ -68,6 +68,8 @@ void wmratio(WmNode *, float);
 void wmequalize(WmTab *);
 void wmactivate(WmPane *);
 WmNode *wmatpoint(int, int);
+int wmactiveox(void);
+int wmactiveoy(void);
 int wmwinwidth(void);
 int wmwinheight(void);
 int wmleaves(WmNode **, int);
