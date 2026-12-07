@@ -34,6 +34,9 @@ st: $(OBJ)
 test: st
 	sh tests/vt-smoke.sh
 
+perf: st
+	sh tests/perf.sh
+
 clean:
 	rm -f st $(OBJ) st-$(VERSION).tar.gz *.o *.orig *.rej
 
@@ -71,4 +74,4 @@ uninstall:
 	rm -f $(DESTDIR)$(ICONPREFIX)/$(ICONNAME)
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/st.desktop
 
-.PHONY: all options clean dist install uninstall test
+.PHONY: all options clean dist install uninstall test perf
