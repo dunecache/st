@@ -1,5 +1,8 @@
 /* See LICENSE for license details. */
 
+#ifndef ST_H
+#define ST_H
+
 #include <stdint.h>
 #include <sys/types.h>
 
@@ -78,6 +81,8 @@ typedef struct {
 } Glyph;
 
 typedef Glyph *Line;
+
+typedef struct WmPane WmPane;
 
 #ifndef HISTSIZE
 #define HISTSIZE 2000
@@ -172,6 +177,8 @@ size_t ttyread(void);
 void ttyresize(int, int);
 void ttywrite(const char *, size_t, int);
 
+void stsetpane(WmPane *);
+int ttynewpane(WmPane *, const char *, const char *, char *, const char *, char **);
 void resettitle(void);
 
 void selclear(void);
@@ -211,3 +218,5 @@ extern const int boxdraw, boxdraw_bold, boxdraw_braille;
 extern float alpha;
 extern MouseKey mkeys[];
 extern int ximspot_update_interval;
+
+#endif /* ST_H */

@@ -18,6 +18,8 @@
 #include <unistd.h>
 #include <wchar.h>
 
+#include "wm.h"
+
 #include "st.h"
 #include "win.h"
 
@@ -184,13 +186,14 @@ static char base64dec_getc(const char **);
 static ssize_t xwrite(int, const char *, size_t);
 
 /* Globals */
-static Term term;
-static Selection sel;
+static WmPane *curp;
+#define term  (curp->term)
+#define sel   (curp->sel)
+#define cmdfd (curp->cmdfd)
+#define pid   (curp->pid)
 static CSIEscape csiescseq;
 static STREscape strescseq;
 static int iofd = 1;
-static int cmdfd;
-static pid_t pid;
 
 static const uchar utfbyte[UTF_SIZ + 1] = {0x80,    0, 0xC0, 0xE0, 0xF0};
 static const uchar utfmask[UTF_SIZ + 1] = {0xC0, 0x80, 0xE0, 0xF0, 0xF8};
@@ -684,15 +687,24 @@ execsh(char *cmd, char **args)
 }
 
 void
+stsetpane(WmPane *p)
+{
+	curp = p;
+}
+
+void
 sigchld(int a)
 {
 	int stat;
 	pid_t p;
 
-	if ((p = waitpid(pid, &stat, WNOHANG)) < 0)
-		die("waiting for pid %hd failed: %s\n", pid, strerror(errno));
+	if ((p = waitpid(-1, &stat, WNOHANG)) < 0)
+		die("waiting for child failed: %s\n", strerror(errno));
 
-	if (pid != p)
+	if (p <= 0)
+		return;
+
+	if (p != pid)
 		return;
 
 	if (WIFEXITED(stat) && WEXITSTATUS(stat))
@@ -727,10 +739,12 @@ stty(char **args)
 }
 
 int
-ttynew(const char *line, char *cmd, const char *out, char **args)
+ttynewpane(WmPane *p, const char *cwd, const char *line, char *cmd, const char *out, char **args)
 {
 	int m, s;
+	WmPane *saved = curp;
 
+	curp = p;
 	if (out) {
 		term.mode |= MODE_PRINT;
 		iofd = (!strcmp(out, "-")) ?
@@ -760,15 +774,17 @@ ttynew(const char *line, char *cmd, const char *out, char **args)
 		break;
 	case 0:
 		close(iofd);
-                close(m);
+		close(m);
 		setsid(); /* create a new process group */
 		dup2(s, 0);
 		dup2(s, 1);
 		dup2(s, 2);
 		if (ioctl(s, TIOCSCTTY, NULL) < 0)
 			die("ioctl TIOCSCTTY failed: %s\n", strerror(errno));
-                if (s > 2)
-                   close(s);
+		if (s > 2)
+			close(s);
+		if (cwd)
+			chdir(cwd);
 #ifdef __OpenBSD__
 		if (pledge("stdio getpw proc exec", NULL) == -1)
 			die("pledge\n");
@@ -785,27 +801,28 @@ ttynew(const char *line, char *cmd, const char *out, char **args)
 		signal(SIGCHLD, sigchld);
 		break;
 	}
-	return cmdfd;
+	m = cmdfd;
+	curp = saved;
+	return m;
 }
 
 size_t
 ttyread(void)
 {
-	static char buf[BUFSIZ];
-	static int buflen = 0;
 	int written;
 	int ret;
 
 	/* append read bytes to unprocessed bytes */
-	if ((ret = read(cmdfd, buf+buflen, LEN(buf)-buflen)) < 0)
+	if ((ret = read(cmdfd, curp->rbuf+curp->rlen,
+			sizeof(curp->rbuf)-curp->rlen)) < 0)
 		die("couldn't read from shell: %s\n", strerror(errno));
-	buflen += ret;
+	curp->rlen += ret;
 
-	written = twrite(buf, buflen, 0);
-	buflen -= written;
+	written = twrite(curp->rbuf, curp->rlen, 0);
+	curp->rlen -= written;
 	/* keep any uncomplete utf8 char for the next call */
-	if (buflen > 0)
-		memmove(buf, buf + written, buflen);
+	if (curp->rlen > 0)
+		memmove(curp->rbuf, curp->rbuf + written, curp->rlen);
 
 	return ret;
 }
@@ -1053,9 +1070,9 @@ newterm(const Arg* a)
 	}
 }
 
-static char *getcwd_by_pid(pid_t pid) {
+static char *getcwd_by_pid(pid_t pgid) {
 	char buf[32];
-	snprintf(buf, sizeof buf, "/proc/%d/cwd", pid);
+	snprintf(buf, sizeof buf, "/proc/%d/cwd", pgid);
 	return realpath(buf, NULL);
 }
 

@@ -19,6 +19,7 @@
 static char *argv0;
 #include "arg.h"
 #include "st.h"
+#include "wm.h"
 #include "win.h"
 #include "hb.h"
 
@@ -2152,7 +2153,7 @@ run(void)
 		}
 	} while (ev.type != MapNotify);
 
-	ttyfd = ttynew(opt_line, shell, opt_io, opt_cmd);
+	ttyfd = ttynewpane(wmactivepane(), NULL, opt_line, shell, opt_io, opt_cmd);
 	cresize(w, h);
 
 	for (timeout = -1, drawing = 0, lastblink = (struct timespec){0};;) {
@@ -2502,6 +2503,7 @@ run:
 	cols = MAX(cols, 1);
 	rows = MAX(rows, 1);
 	signal(SIGUSR1, reload);
+	wminit();
 	tnew(cols, rows);
 	xinit(cols, rows);
 	xsetenv();

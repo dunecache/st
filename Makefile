@@ -4,7 +4,7 @@
 
 include config.mk
 
-SRC = st.c x.c boxdraw.c hb.c
+SRC = st.c x.c boxdraw.c hb.c wm.c
 OBJ = $(SRC:.c=.o)
 
 all: options st
@@ -21,9 +21,10 @@ config.h:
 .c.o:
 	$(CC) $(STCFLAGS) -c $<
 
-st.o: config.h st.h win.h
-x.o: arg.h config.h st.h win.h hb.h
+st.o: config.h st.h win.h wm.h
+x.o: arg.h config.h st.h win.h hb.h wm.h
 hb.o: st.h
+wm.o: st.h wm.h
 boxdraw.o: config.h st.h boxdraw_data.h
 
 $(OBJ): config.h config.mk
