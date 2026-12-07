@@ -20,6 +20,7 @@ static char *argv0;
 #include "arg.h"
 #include "st.h"
 #include "wm.h"
+#include "ipc.h"
 #include "win.h"
 #include "hb.h"
 
@@ -2219,6 +2220,7 @@ cmessage(XEvent *e)
 		}
 	} else if (e->xclient.data.l[0] == xw.wmdeletewin) {
 		ttyhangup();
+		ipcstop();
 		exit(0);
 	}
 }
@@ -2261,6 +2263,7 @@ run(void)
 	ttyfd = ttynewpane(wmactivepane(), NULL, opt_line, shell, opt_io, opt_cmd);
 	cresize(w, h);
 	wmspawnpending();
+	ipcstart();
 
 	for (timeout = -1, drawing = 0, lastblink = (struct timespec){0};;) {
 		int maxfd = MAX(xfd, ttyfd);
@@ -2270,6 +2273,11 @@ run(void)
 		FD_SET(ttyfd, &rfd);
 		FD_SET(xfd, &rfd);
 		wmfdset(&rfd, &maxfd, wmactivepane());
+		if (ipcfd() >= 0) {
+			FD_SET(ipcfd(), &rfd);
+			if (ipcfd() > maxfd)
+				maxfd = ipcfd();
+		}
 
 		if (XPending(xw.dpy))
 			timeout = 0;  /* existing events might not set xfd */
@@ -2295,6 +2303,10 @@ run(void)
 			ttyread();
 		paneready = wmfdread(&rfd);
 		wmrestorepane();
+		if (ipcfd() >= 0 && FD_ISSET(ipcfd(), &rfd)) {
+			ipcserve(ipcfd());
+			paneready = 1;
+		}
 
 		xev = 0;
 		while (XPending(xw.dpy)) {

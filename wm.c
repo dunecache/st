@@ -320,6 +320,76 @@ wmspawnpending(void)
 	stsetpane(wmpane);
 }
 
+/*
+ * Handle one IPC request line. On success writes "OK\n<data>.\n" into out
+ * (data optional) and returns 0; on error writes "ERR <code> <msg>\n" and
+ * returns the code.
+ */
+int
+wmipccommand(char *line, char *out, size_t outsz)
+{
+	char *verb, *arg, *save = NULL;
+	char data[1024] = "";
+
+	verb = strtok_r(line, " \t\n", &save);
+	if (!verb)
+		return 0;
+	arg = strtok_r(NULL, " \t\n", &save);
+
+	if (!strcmp(verb, "ping")) {
+		snprintf(out, outsz, "OK\npong\n.\n");
+	} else if (!strcmp(verb, "info")) {
+		snprintf(out, outsz, "OK\npid\t%d\nprofile\t%d\nactive_ws\t%d\n"
+			"ws\t%d\ntab\t%d\n.\n", (int)getpid(), 1, defaultws->id,
+			defaultws->ntab, defaultws->ctab);
+	} else if (!strcmp(verb, "ws") && arg) {
+		if (!strcmp(arg, "list"))
+			snprintf(out, outsz, "OK\n%d\t%s\tactive\n.\n",
+				defaultws->id, defaultws->name);
+		else
+			snprintf(out, outsz, "OK\n.\n");
+	} else if (!strcmp(verb, "tab") && arg) {
+		if (!strcmp(arg, "list"))
+			snprintf(out, outsz, "OK\n%d\t%s\n.\n",
+				curtab()->id, curtab()->name ? curtab()->name : "tab");
+		else if (!strcmp(arg, "rename") && save) {
+			char *nm = strtok_r(NULL, "\n", &save);
+			if (nm) {
+				free(curtab()->name);
+				curtab()->name = xstrdup(nm);
+			}
+			snprintf(out, outsz, "OK\n.\n");
+		} else
+			snprintf(out, outsz, "OK\n.\n");
+	} else if (!strcmp(verb, "pane") && arg) {
+		if (!strcmp(arg, "split"))
+			wmsplit(wmpane, 'h');
+		else if (!strcmp(arg, "equalize"))
+			wmequalize(curtab());
+		snprintf(out, outsz, "OK\n.\n");
+	} else if (!strcmp(verb, "session") && arg) {
+		if (!strcmp(arg, "save")) {
+			char *nm = strtok_r(NULL, " \t\n", &save);
+			wmsave(nm ? nm : "default");
+			snprintf(out, outsz, "OK\n.\n");
+		} else if (!strcmp(arg, "list")) {
+			snprintf(out, outsz, "OK\n.\n");
+		} else
+			snprintf(out, outsz, "OK\n.\n");
+	} else if (!strcmp(verb, "wm") && arg) {
+		if (!strcmp(arg, "enter"))
+			wmmode = WM_MENU;
+		else if (!strcmp(arg, "exit"))
+			wmmode = WM_OFF;
+		snprintf(out, outsz, "OK\n.\n");
+	} else {
+		snprintf(out, outsz, "ERR 400 unknown request\n");
+		return 400;
+	}
+	(void)data;
+	return 0;
+}
+
 const char *
 wmwsname(void)
 {

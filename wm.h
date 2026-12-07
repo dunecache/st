@@ -75,6 +75,7 @@ int wmrebuild(const SessionRow *, int);
 void wmsave(const char *);
 void wmrestore(const char *);
 void wmspawnpending(void);
+int wmipccommand(char *line, char *out, size_t outsz);
 void wmresize(int, int);
 void wmcellmetrics(int, int);
 void wmsetgap(int);
