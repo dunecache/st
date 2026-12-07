@@ -184,6 +184,13 @@ to st.
 .B st
 can be customized by creating a custom config.h and (re)compiling the source
 code. This keeps it fast, secure and simple.
+.PP
+The scrollback size can be set at build time with
+.BI \-DHISTSIZE= n
+(e.g. via CPPFLAGS in config.mk).
+The default is 2000 lines; each line costs 16 bytes per column, so 2000 lines
+is about 2.56 MB at 80 columns and 6.4 MB at 200 columns.
+The value must be at least the number of window rows.
 .SH AUTHORS
 See the LICENSE file for the authors.
 .SH LICENSE
