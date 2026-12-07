@@ -31,6 +31,9 @@ $(OBJ): config.h config.mk
 st: $(OBJ)
 	$(CC) -o $@ $(OBJ) $(STLDFLAGS)
 
+test: st
+	sh tests/vt-smoke.sh
+
 clean:
 	rm -f st $(OBJ) st-$(VERSION).tar.gz *.o *.orig *.rej
 
@@ -68,4 +71,4 @@ uninstall:
 	rm -f $(DESTDIR)$(ICONPREFIX)/$(ICONNAME)
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/st.desktop
 
-.PHONY: all options clean dist install uninstall
+.PHONY: all options clean dist install uninstall test
