@@ -59,6 +59,7 @@ void wmfdset(fd_set *, int *, WmPane *);
 int wmfdread(fd_set *);
 void wmrestorepane(void);
 void wmresize(int, int);
+void wmcellmetrics(int, int);
 void wmsetgap(int);
 int wmrects(WmNode *, WmRect, WmRect *, int);
 void wmsplit(WmPane *, int);
@@ -67,5 +68,8 @@ void wmratio(WmNode *, float);
 void wmequalize(WmTab *);
 void wmactivate(WmPane *);
 WmNode *wmatpoint(int, int);
+int wmwinwidth(void);
+int wmwinheight(void);
+int wmleaves(WmNode **, int);
 
 #endif /* WM_H */

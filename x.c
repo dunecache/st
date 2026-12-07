@@ -237,6 +237,8 @@ static TermWindow win;
 static struct timespec syncts;
 static int syncdefer;
 static XRenderColor bgraw;
+static int drawox, drawoy;          /* draw origin (px) for the current pane */
+static int clipx, clipy, clipw, cliph; /* clip rect (px), 0 w/h = none */
 
 /* Font Ring Cache */
 enum {
@@ -742,6 +744,8 @@ cresize(int width, int height)
 	col = MAX(1, col);
 	row = MAX(1, row);
 
+	wmresize(win.w, win.h);
+	wmcellmetrics(win.cw, win.ch);
 	tresize(col, row);
 	xresize(col, row);
 	ttyresize(win.tw, win.th);
@@ -1395,7 +1399,7 @@ xinit(int cols, int rows)
 int
 xmakeglyphfontspecs(XftGlyphFontSpec *specs, const Glyph *glyphs, int len, int x, int y)
 {
-	float winx = borderpx + x * win.cw, winy = borderpx + y * win.ch, xp, yp;
+	float winx = borderpx + drawox + x * win.cw, winy = borderpx + drawoy + y * win.ch, xp, yp;
 	ushort mode, prevmode = USHRT_MAX;
 	Font *font = &dc.font;
 	int frcflags = FRC_NORMAL;
@@ -1536,7 +1540,7 @@ void
 xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, int y, int dmode)
 {
 	int charlen = len * ((base.mode & ATTR_WIDE) ? 2 : 1);
-	int winx = borderpx + x * win.cw, winy = borderpx + y * win.ch,
+	int winx = borderpx + drawox + x * win.cw, winy = borderpx + drawoy + y * win.ch,
 	    width = charlen * win.cw;
 	Color *fg, *bg, *temp, revfg, revbg, truefg, truebg;
 	XRenderColor colfg, colbg;
@@ -1658,6 +1662,7 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 					width, 1);
 		}
 	}
+	XftDrawSetClip(xw.draw, None);
 }
 
 void
@@ -1728,8 +1733,8 @@ xdrawcursor(int cx, int cy, Glyph g, int ox, int oy, Glyph og, Line line, int le
 			/* FALLTHROUGH */
 		case 4: /* Steady underline */
 			XftDrawRect(xw.draw, &drawcol,
-					borderpx + cx * win.cw,
-					borderpx + (cy + 1) * win.ch - \
+					borderpx + drawox + cx * win.cw,
+					borderpx + drawoy + (cy + 1) * win.ch - \
 						cursorthickness,
 					win.cw, cursorthickness);
 			break;
@@ -1739,8 +1744,8 @@ xdrawcursor(int cx, int cy, Glyph g, int ox, int oy, Glyph og, Line line, int le
 			/* FALLTHROUGH */
 		case 6: /* Steady bar */
 			XftDrawRect(xw.draw, &drawcol,
-					borderpx + cx * win.cw,
-					borderpx + cy * win.ch,
+					borderpx + drawox + cx * win.cw,
+					borderpx + drawoy + cy * win.ch,
 					cursorthickness, win.ch);
 			break;
 		case 7: /* Blinking st cursor */
@@ -1749,20 +1754,20 @@ xdrawcursor(int cx, int cy, Glyph g, int ox, int oy, Glyph og, Line line, int le
         }
 	} else {
 		XftDrawRect(xw.draw, &drawcol,
-				borderpx + cx * win.cw,
-				borderpx + cy * win.ch,
+				borderpx + drawox + cx * win.cw,
+				borderpx + drawoy + cy * win.ch,
 				win.cw - 1, 1);
 		XftDrawRect(xw.draw, &drawcol,
-				borderpx + cx * win.cw,
-				borderpx + cy * win.ch,
+				borderpx + drawox + cx * win.cw,
+				borderpx + drawoy + cy * win.ch,
 				1, win.ch - 1);
 		XftDrawRect(xw.draw, &drawcol,
-				borderpx + (cx + 1) * win.cw - 1,
-				borderpx + cy * win.ch,
+				borderpx + drawox + (cx + 1) * win.cw - 1,
+				borderpx + drawoy + cy * win.ch,
 				1, win.ch - 1);
 		XftDrawRect(xw.draw, &drawcol,
-				borderpx + cx * win.cw,
-				borderpx + (cy + 1) * win.ch - 1,
+				borderpx + drawox + cx * win.cw,
+				borderpx + drawoy + (cy + 1) * win.ch - 1,
 				win.cw, 1);
 	}
 }
@@ -1808,6 +1813,33 @@ int
 xstartdraw(void)
 {
 	return IS_SET(MODE_VISIBLE);
+}
+
+static void
+xsetclip(int x, int y, int w, int h)
+{
+	XRectangle r;
+
+	if (w <= 0 || h <= 0) {
+		XftDrawSetClip(xw.draw, None);
+		return;
+	}
+	r.x = x; r.y = y; r.width = w; r.height = h;
+	XftDrawSetClipRectangles(xw.draw, 0, 0, &r, 1);
+}
+
+void
+xsetdraworigin(int x, int y)
+{
+	drawox = x;
+	drawoy = y;
+}
+
+void
+xsetdrawclip(int x, int y, int w, int h)
+{
+	clipx = x; clipy = y; clipw = w; cliph = h;
+	xsetclip(x, y, w, h);
 }
 
 void

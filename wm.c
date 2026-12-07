@@ -203,6 +203,31 @@ wmresize(int w, int h)
 	wmheight = h;
 }
 
+int
+wmwinwidth(void)
+{
+	return wmwidth;
+}
+
+int
+wmwinheight(void)
+{
+	return wmheight;
+}
+
+void
+wmcellmetrics(int cw, int ch)
+{
+	wmcellw = cw > 0 ? cw : 1;
+	wmcellh = ch > 0 ? ch : 1;
+}
+
+int
+wmleaves(WmNode **out, int cap)
+{
+	return leaves(curtab()->root, out, cap);
+}
+
 static void
 relayout(void)
 {

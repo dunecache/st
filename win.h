@@ -36,6 +36,8 @@ void xsettitle(char *);
 int xsetcursor(int);
 void xsetmode(int, unsigned int);
 int xgetmode(unsigned int);
+void xsetdraworigin(int, int);
+void xsetdrawclip(int, int, int, int);
 void xsynchint(int);
 int xsyncdefer(void);
 void xsetpointermotion(int);

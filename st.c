@@ -2851,26 +2851,48 @@ void
 draw(void)
 {
 	int cx = term.c.x;
+	WmRect rs[64];
+	WmNode *lv[64];
+	int n, i;
+	WmPane *active = wmactivepane();
 
 	if (xsyncdefer())
 		return;
 	if (!xstartdraw())
 		return;
 
-	/* adjust cursor position */
-	LIMIT(term.ocx, 0, term.col-1);
-	LIMIT(term.ocy, 0, term.row-1);
-	if (term.line[term.ocy][term.ocx].mode & ATTR_WDUMMY)
-		term.ocx--;
-	if (term.line[term.c.y][cx].mode & ATTR_WDUMMY)
-		cx--;
+	n = wmrects(wmactivetabp()->root,
+			(WmRect){0, 0, wmwinwidth(), wmwinheight()}, rs, 64);
+	wmleaves(lv, 64);
 
-	drawregion(0, 0, term.col, term.row);
-	if (term.scr == 0)
-		xdrawcursor(cx, term.c.y, term.line[term.c.y][cx],
-				term.ocx, term.ocy, term.line[term.ocy][term.ocx],
-				term.line[term.ocy], term.col);
-	term.ocx = cx, term.ocy = term.c.y;
+	for (i = 0; i < n && i < 64; i++) {
+		WmPane *pane = lv[i]->pane;
+
+		if (!pane)
+			continue;
+		stsetpane(pane);
+		xsetdraworigin(rs[i].x, rs[i].y);
+		xsetdrawclip(rs[i].x, rs[i].y, rs[i].w, rs[i].h);
+
+		cx = term.c.x;
+		LIMIT(term.ocx, 0, term.col-1);
+		LIMIT(term.ocy, 0, term.row-1);
+		if (term.line[term.ocy][term.ocx].mode & ATTR_WDUMMY)
+			term.ocx--;
+		if (term.line[term.c.y][cx].mode & ATTR_WDUMMY)
+			cx--;
+
+		drawregion(0, 0, term.col, term.row);
+		if (pane == active && term.scr == 0)
+			xdrawcursor(cx, term.c.y, term.line[term.c.y][cx],
+					term.ocx, term.ocy, term.line[term.ocy][term.ocx],
+					term.line[term.ocy], term.col);
+		term.ocx = cx, term.ocy = term.c.y;
+	}
+
+	xsetdraworigin(0, 0);
+	xsetdrawclip(0, 0, 0, 0);
+	stsetpane(active);
 	xfinishdraw();
 
 	struct timespec now;
