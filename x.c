@@ -235,6 +235,7 @@ static XSelection xsel;
 static TermWindow win;
 static struct timespec syncts;
 static int syncdefer;
+static XRenderColor bgraw;
 
 /* Font Ring Cache */
 enum {
@@ -814,6 +815,9 @@ xloadcols(void)
 				die("could not allocate color %d\n", i);
 		}
 
+	/* keep the raw background for OSC 11 queries */
+	bgraw = dc.col[defaultbg].color;
+
 	/* set alpha value of bg color */
 	if (opt_alpha)
 		alpha = strtof(opt_alpha, NULL);
@@ -842,10 +846,26 @@ xsetcolorname(int x, const char *name)
 
 	XftColorFree(xw.dpy, xw.vis, xw.cmap, &dc.col[x]);
 	dc.col[x] = ncolor;
-	if (x == defaultbg)
+	if (x == defaultbg) {
+		bgraw = dc.col[defaultbg].color;
 		dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha);
+	}
 
 	return 0;
+}
+
+const char *
+xquerycolorname(int idx)
+{
+	static char buf[32];
+	XRenderColor *c;
+
+	if (!BETWEEN(idx, 0, dc.collen-1))
+		return NULL;
+	c = (idx == defaultbg) ? &bgraw : &dc.col[idx].color;
+	snprintf(buf, sizeof(buf), "rgb:%04x/%04x/%04x",
+		c->red, c->green, c->blue);
+	return buf;
 }
 
 /*

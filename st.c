@@ -2063,6 +2063,22 @@ strhandle(void)
 			if ((par == 4 && narg < 3) || narg < 2)
 				break;
 			p = strescseq.args[((par == 4) ? 2 : 1)];
+			if (p && !strcmp(p, "?")) {
+				const char *cname;
+
+				if (par == 4)
+					return; /* OSC 4 query ignored */
+				j = (par == 10) ? defaultfg :
+				    (par == 11) ? defaultbg : defaultcs;
+				cname = xquerycolorname(j);
+				if (cname) {
+					char qbuf[48];
+					int qlen = snprintf(qbuf, sizeof(qbuf),
+						"\033]%d;%s\033\\", par, cname);
+					ttywrite(qbuf, qlen, 0);
+				}
+				return;
+			}
 			/* FALLTHROUGH */
 		case 104: /* color reset, here p = NULL */
 			if (par == 10)
