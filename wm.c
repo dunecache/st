@@ -166,6 +166,27 @@ wmmodeget(void)
 	return wmmode;
 }
 
+void
+wmtitle(WmPane *p, const char *s)
+{
+	if (!p)
+		return;
+	free(p->title);
+	p->title = s ? xstrdup(s) : NULL;
+}
+
+const char *
+wmwsname(void)
+{
+	return defaultws->name;
+}
+
+const char *
+wmtabname(void)
+{
+	return curtab()->name;
+}
+
 /*
  * Fill lines[] with overlay text rows (static storage, valid until next call)
  * and set *nsel to the selected row and *n to the row count. Returns 0 when
@@ -495,12 +516,19 @@ wmequalize(WmTab *t)
 void
 wmactivate(WmPane *p)
 {
+	char buf[256];
+
 	if (!p || !p->node)
 		return;
 	wmpane = p;
 	curtab()->active = p->node;
 	stsetpane(p);
 	relayout();
+	snprintf(buf, sizeof(buf), "[%s] %s \xe2\x80\x94 %s",
+		defaultws->name ? defaultws->name : "ws",
+		curtab()->name ? curtab()->name : "tab",
+		p->title ? p->title : "");
+	xapplytitle(buf);
 }
 
 WmNode *

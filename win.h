@@ -33,6 +33,7 @@ int xsetcolorname(int, const char *);
 const char *xquerycolorname(int);
 void xseticontitle(char *);
 void xsettitle(char *);
+void xapplytitle(const char *);
 int xsetcursor(int);
 void xsetmode(int, unsigned int);
 int xgetmode(unsigned int);

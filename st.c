@@ -2831,7 +2831,14 @@ tresize(int col, int row)
 void
 resettitle(void)
 {
-	xsettitle(NULL);
+	char *cwd = getcwd_by_pid(pid), *base = NULL;
+
+	if (cwd) {
+		base = strrchr(cwd, '/');
+		base = base ? base + 1 : cwd;
+	}
+	xsettitle(base && *base ? base : NULL);
+	free(cwd);
 }
 
 void

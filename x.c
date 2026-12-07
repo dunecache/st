@@ -1804,14 +1804,25 @@ xseticontitle(char *p)
 void
 xsettitle(char *p)
 {
-	XTextProperty prop;
 	DEFAULT(p, opt_title);
+	wmtitle(wmactivepane(), p);
+	xapplytitle(p);
+}
 
-        if (Xutf8TextListToTextProperty(xw.dpy, &p, 1, XUTF8StringStyle,
+/* set the window title string only (no pane bookkeeping) */
+void
+xapplytitle(const char *cp)
+{
+	XTextProperty prop;
+	char *p = (char *)cp;
+	char *d = p;
+
+	if (Xutf8TextListToTextProperty(xw.dpy, &d, 1, XUTF8StringStyle,
 	                                &prop) != Success)
 		return;
 	XSetWMName(xw.dpy, xw.win, &prop);
 	XSetTextProperty(xw.dpy, xw.win, &prop, xw.netwmname);
+	XFlush(xw.dpy);
 	XFree(prop.value);
 }
 
