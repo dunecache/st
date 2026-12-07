@@ -57,6 +57,9 @@ static double maxlatency = 33;
  */
 static uint su_timeout = 200;
 
+/* enable synchronized update (CSI ?2026) */
+int syncupdate = 0;
+
 /*
  * blinking timeout (set to 0 to disable blinking) for the terminal blinking
  * attribute.

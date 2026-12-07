@@ -233,6 +233,8 @@ static DC dc;
 static XWindow xw;
 static XSelection xsel;
 static TermWindow win;
+static struct timespec syncts;
+static int syncdefer;
 
 /* Font Ring Cache */
 enum {
@@ -1887,6 +1889,44 @@ xsetmode(int set, unsigned int flags)
 		redraw();
 }
 
+void
+xsynchint(int on)
+{
+	if (on) {
+		syncdefer = 1;
+		clock_gettime(CLOCK_MONOTONIC, &syncts);
+	} else {
+		syncdefer = 0;
+	}
+}
+
+int
+xsyncdefer(void)
+{
+	struct timespec now;
+
+	if (!syncupdate || !syncdefer || su_timeout == 0)
+		return 0;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (TIMEDIFF(now, syncts) < (double)su_timeout)
+		return 1;
+	syncdefer = 0;
+	return 0;
+}
+
+static double
+xsyncremain(void)
+{
+	struct timespec now;
+	double remain;
+
+	if (!syncupdate || !syncdefer || su_timeout == 0)
+		return -1;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	remain = (double)su_timeout - TIMEDIFF(now, syncts);
+	return remain > 0 ? remain : 0;
+}
+
 int
 xsetcursor(int cursor)
 {
@@ -2096,6 +2136,12 @@ run(void)
 
 		if (XPending(xw.dpy))
 			timeout = 0;  /* existing events might not set xfd */
+
+		if (syncdefer) {
+			double remain = xsyncremain();
+			if (remain >= 0 && (timeout < 0 || remain < timeout))
+				timeout = remain;
+		}
 
 		seltv.tv_sec = timeout / 1E3;
 		seltv.tv_nsec = 1E6 * (timeout - 1E3 * seltv.tv_sec);

@@ -147,6 +147,7 @@ extern char *stty_args;
 extern char *vtiden;
 extern wchar_t *worddelimiters;
 extern int allowaltscreen;
+extern int syncupdate;
 extern char *termname;
 extern unsigned int tabspaces;
 extern unsigned int defaultfg;

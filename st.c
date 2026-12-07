@@ -63,6 +63,7 @@ enum term_mode {
 	MODE_PRINT       = 1 << 5,
 	MODE_UTF8        = 1 << 6,
 	MODE_SIXEL       = 1 << 7,
+	MODE_SYNCUPDATE  = 1 << 8,
 };
 
 enum cursor_movement {
@@ -1673,6 +1674,14 @@ tsetmode(int priv, int set,const int *args, int narg)
 			case 2004: /* 2004: bracketed paste mode */
 				xsetmode(set, MODE_BRCKTPASTE);
 				break;
+			case 2026: /* synchronized update */
+				if (!syncupdate)
+					break;
+				MODBIT(term.mode, set, MODE_SYNCUPDATE);
+				xsynchint(set);
+				if (!set)
+					tfulldirt();
+				break;
 			/* Not implemented mouse modes. See comments there. */
 			case 1001: /* mouse highlight mode; can hang the
 				      terminal by design when implemented. */
@@ -2807,6 +2816,8 @@ draw(void)
 {
 	int cx = term.c.x;
 
+	if (xsyncdefer())
+		return;
 	if (!xstartdraw())
 		return;
 
