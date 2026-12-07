@@ -829,7 +829,7 @@ xloadcols(void)
 	dc.col[defaultbg].color.blue =
 		((unsigned short)(dc.col[defaultbg].color.blue * alpha)) & 0xff00;
 	dc.col[defaultbg].pixel &= 0x00FFFFFF;
-	dc.col[defaultbg].pixel |= (unsigned char)(0xff * alpha) << 24;
+	dc.col[defaultbg].pixel |= (uint)(unsigned char)(0xff * alpha) << 24;
 	loaded = 1;
 }
 
