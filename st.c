@@ -1253,6 +1253,9 @@ csiparse(void)
 	if (*p == '?') {
 		csiescseq.priv = 1;
 		p++;
+	} else if (*p == '>') {
+		csiescseq.priv = 2;
+		p++;
 	}
 
 	csiescseq.buf[csiescseq.len] = '\0';
@@ -1758,7 +1761,9 @@ csihandle(void)
 		}
 		break;
 	case 'c': /* DA -- Device Attributes */
-		if (csiescseq.arg[0] == 0)
+		if (csiescseq.priv == 2) {
+			ttywrite("\033[>85;0;0c", strlen("\033[>85;0;0c"), 0);
+		} else if (csiescseq.arg[0] == 0)
 			ttywrite(vtiden, strlen(vtiden), 0);
 		break;
 	case 'C': /* CUF -- Cursor <n> Forward */
