@@ -1919,6 +1919,62 @@ csihandle(void)
 	case 'u': /* DECRC -- Restore cursor position (ANSI.SYS) */
 		tcursor(CURSOR_LOAD);
 		break;
+	case '$':
+		if (csiescseq.mode[1] != 'p' || !csiescseq.priv)
+			goto unknown;
+		{
+			int pm = 0, ps = csiescseq.arg[0];
+
+			switch (ps) {
+			case 1: /* DECCKM */
+				pm = xgetmode(MODE_APPCURSOR) ? 1 : 2;
+				break;
+			case 6: /* DECOM */
+				pm = (term.c.state & CURSOR_ORIGIN) ? 1 : 2;
+				break;
+			case 7: /* DECAWM */
+				pm = (term.mode & MODE_WRAP) ? 1 : 2;
+				break;
+			case 9: /* X10 mouse */
+				pm = xgetmode(MODE_MOUSEX10) ? 1 : 2;
+				break;
+			case 25: /* DECTCEM (inverted) */
+				pm = xgetmode(MODE_HIDE) ? 2 : 1;
+				break;
+			case 47:
+			case 1047:
+			case 1049:
+				pm = (term.mode & MODE_ALTSCREEN) ? 1 : 2;
+				break;
+			case 1000: /* report button press */
+				pm = xgetmode(MODE_MOUSEBTN) ? 1 : 2;
+				break;
+			case 1002: /* report motion on press */
+				pm = xgetmode(MODE_MOUSEMOTION) ? 1 : 2;
+				break;
+			case 1003: /* report all motion */
+				pm = xgetmode(MODE_MOUSEMANY) ? 1 : 2;
+				break;
+			case 1004: /* focus events */
+				pm = xgetmode(MODE_FOCUS) ? 1 : 2;
+				break;
+			case 1006: /* SGR mouse */
+				pm = xgetmode(MODE_MOUSESGR) ? 1 : 2;
+				break;
+			case 2004: /* bracketed paste */
+				pm = xgetmode(MODE_BRCKTPASTE) ? 1 : 2;
+				break;
+			case 2026: /* synchronized update */
+				if (syncupdate)
+					pm = (term.mode & MODE_SYNCUPDATE) ? 1 : 2;
+				break;
+			default:
+				break;
+			}
+			len = snprintf(buf, sizeof(buf), "\033[?%d;%d$p", ps, pm);
+			ttywrite(buf, len, 0);
+		}
+		break;
 	case ' ':
 		switch (csiescseq.mode[1]) {
 		case 'q': /* DECSCUSR -- Set Cursor Style */
