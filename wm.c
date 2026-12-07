@@ -6,6 +6,7 @@
 #include "wm.h"
 
 static WmWs *defaultws;
+static WmPane *wmpane;   /* active pane */
 static int panegap = 1;
 static int wmwidth, wmheight;
 static int wmcellw = 1, wmcellh = 1;
@@ -20,7 +21,7 @@ curtab(void)
 WmPane *
 wmactivepane(void)
 {
-	return curtab()->active->pane;
+	return wmpane;
 }
 
 WmTab *
@@ -93,7 +94,66 @@ wminit(void)
 	defaultws->ntab = 1;
 	defaultws->ctab = 0;
 
+	wmpane = t->root->pane;
 	stsetpane(t->root->pane);
+}
+
+/* walk all leaves of the active tab */
+static int
+leaves(WmNode *n, WmNode **out, int cap)
+{
+	int k = 0;
+
+	if (!n || cap <= 0)
+		return 0;
+	if (!n->a && !n->b) {
+		out[0] = n;
+		return 1;
+	}
+	k += leaves(n->a, out, cap);
+	k += leaves(n->b, out + k, cap - k);
+	return k;
+}
+
+void
+wmfdset(fd_set *rfd, int *maxfd, WmPane *active)
+{
+	WmNode *lv[64];
+	int n, i, fd;
+
+	n = leaves(curtab()->root, lv, 64);
+	for (i = 0; i < n; i++) {
+		fd = lv[i]->pane->cmdfd;
+		if (fd < 0 || (active && lv[i]->pane == active))
+			continue;
+		FD_SET(fd, rfd);
+		if (fd > *maxfd)
+			*maxfd = fd;
+	}
+}
+
+int
+wmfdread(fd_set *rfd)
+{
+	WmNode *lv[64];
+	int n, i, fd, ready = 0;
+
+	n = leaves(curtab()->root, lv, 64);
+	for (i = 0; i < n; i++) {
+		fd = lv[i]->pane->cmdfd;
+		if (fd < 0 || !FD_ISSET(fd, rfd))
+			continue;
+		stsetpane(lv[i]->pane);
+		ttyread();
+		ready = 1;
+	}
+	return ready;
+}
+
+void
+wmrestorepane(void)
+{
+	stsetpane(wmpane);
 }
 
 void
@@ -282,6 +342,7 @@ wmactivate(WmPane *p)
 {
 	if (!p || !p->node)
 		return;
+	wmpane = p;
 	curtab()->active = p->node;
 	stsetpane(p);
 	relayout();

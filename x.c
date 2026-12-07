@@ -2157,9 +2157,13 @@ run(void)
 	cresize(w, h);
 
 	for (timeout = -1, drawing = 0, lastblink = (struct timespec){0};;) {
+		int maxfd = MAX(xfd, ttyfd);
+		int paneready = 0;
+
 		FD_ZERO(&rfd);
 		FD_SET(ttyfd, &rfd);
 		FD_SET(xfd, &rfd);
+		wmfdset(&rfd, &maxfd, wmactivepane());
 
 		if (XPending(xw.dpy))
 			timeout = 0;  /* existing events might not set xfd */
@@ -2174,7 +2178,7 @@ run(void)
 		seltv.tv_nsec = 1E6 * (timeout - 1E3 * seltv.tv_sec);
 		tv = timeout >= 0 ? &seltv : NULL;
 
-		if (pselect(MAX(xfd, ttyfd)+1, &rfd, NULL, NULL, tv, NULL) < 0) {
+		if (pselect(maxfd+1, &rfd, NULL, NULL, tv, NULL) < 0) {
 			if (errno == EINTR)
 				continue;
 			die("select failed: %s\n", strerror(errno));
@@ -2183,6 +2187,8 @@ run(void)
 
 		if (FD_ISSET(ttyfd, &rfd))
 			ttyread();
+		paneready = wmfdread(&rfd);
+		wmrestorepane();
 
 		xev = 0;
 		while (XPending(xw.dpy)) {
@@ -2205,7 +2211,7 @@ run(void)
 		 * maximum latency intervals during `cat huge.txt`, and perfect
 		 * sync with periodic updates from animations/key-repeats/etc.
 		 */
-		if (FD_ISSET(ttyfd, &rfd) || xev) {
+		if (FD_ISSET(ttyfd, &rfd) || xev || paneready) {
 			if (!drawing) {
 				trigger = now;
 				if (IS_SET(MODE_BLINK)) {
