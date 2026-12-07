@@ -1,41 +1,315 @@
 /* See LICENSE for license details. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "wm.h"
 
 static WmWs *defaultws;
+static int panegap = 1;
+static int wmwidth, wmheight;
+static int wmcellw = 1, wmcellh = 1;
+static int wmnextid = 1;
+
+static WmTab *
+curtab(void)
+{
+	return defaultws->tabs[defaultws->ctab];
+}
 
 WmPane *
 wmactivepane(void)
 {
-	return defaultws->tabs[defaultws->ctab]->active->pane;
+	return curtab()->active->pane;
+}
+
+WmTab *
+wmactivetabp(void)
+{
+	return curtab();
+}
+
+WmWs *
+wmactivewsp(void)
+{
+	return defaultws;
+}
+
+static WmPane *
+newpane(void)
+{
+	WmPane *p;
+
+	if (!(p = calloc(1, sizeof(*p))))
+		die("wm: out of memory\n");
+	p->cmdfd = -1;
+	return p;
+}
+
+static WmNode *
+newnode(WmPane *p)
+{
+	WmNode *n;
+
+	if (!(n = calloc(1, sizeof(*n))))
+		die("wm: out of memory\n");
+	n->pane = p;
+	n->ratio = 0.5f;
+	if (p)
+		p->node = n;
+	return n;
+}
+
+static void
+freeleaf(WmNode *n)
+{
+	if (!n)
+		return;
+	freeleaf(n->a);
+	freeleaf(n->b);
+	free(n->pane);
+	free(n);
 }
 
 void
 wminit(void)
 {
+	WmTab *t;
+
 	defaultws = calloc(1, sizeof(*defaultws));
 	if (!defaultws)
-		die("wminit: out of memory\n");
-	defaultws->id = 1;
+		die("wm: out of memory\n");
+	defaultws->id = wmnextid++;
 	defaultws->name = xstrdup("main");
 	defaultws->tabs = calloc(1, sizeof(WmTab *));
 	if (!defaultws->tabs)
-		die("wminit: out of memory\n");
-	defaultws->tabs[0] = calloc(1, sizeof(WmTab));
-	if (!defaultws->tabs[0])
-		die("wminit: out of memory\n");
-	defaultws->tabs[0]->id = 1;
-	defaultws->tabs[0]->root = calloc(1, sizeof(WmNode));
-	if (!defaultws->tabs[0]->root)
-		die("wminit: out of memory\n");
-	defaultws->tabs[0]->root->pane = calloc(1, sizeof(WmPane));
-	if (!defaultws->tabs[0]->root->pane)
-		die("wminit: out of memory\n");
-	defaultws->tabs[0]->active = defaultws->tabs[0]->root;
+		die("wm: out of memory\n");
+	if (!(t = calloc(1, sizeof(*t))))
+		die("wm: out of memory\n");
+	t->id = wmnextid++;
+	t->root = newnode(newpane());
+	t->active = t->root;
+	defaultws->tabs[0] = t;
 	defaultws->ntab = 1;
 	defaultws->ctab = 0;
 
-	stsetpane(defaultws->tabs[0]->root->pane);
+	stsetpane(t->root->pane);
+}
+
+void
+wmsetgap(int g)
+{
+	panegap = g < 0 ? 0 : g;
+}
+
+/*
+ * Emit leaf rectangles for the visible tree under n, laid out in rect.
+ * Returns the number of leaves written (bounded by cap).
+ */
+static int
+rects(WmNode *n, WmRect r, WmRect *out, int cap)
+{
+	if (!n || cap <= 0)
+		return 0;
+	if (!n->a && !n->b) {
+		out[0] = r;
+		return 1;
+	}
+	if (n->split == 'h') {
+		int aw = (int)((r.w - panegap) * n->ratio);
+		WmRect ra = { r.x, r.y, aw, r.h };
+		WmRect rb = { r.x + aw + panegap, r.y, r.w - aw - panegap, r.h };
+		int k = rects(n->a, ra, out, cap);
+		return k + rects(n->b, rb, out + k, cap - k);
+	} else {
+		int ah = (int)((r.h - panegap) * n->ratio);
+		WmRect ra = { r.x, r.y, r.w, ah };
+		WmRect rb = { r.x, r.y + ah + panegap, r.w, r.h - ah - panegap };
+		int k = rects(n->a, ra, out, cap);
+		return k + rects(n->b, rb, out + k, cap - k);
+	}
+}
+
+int
+wmrects(WmNode *n, WmRect r, WmRect *out, int cap)
+{
+	return rects(n, r, out, cap);
+}
+
+void
+wmresize(int w, int h)
+{
+	wmwidth = w;
+	wmheight = h;
+}
+
+static void
+relayout(void)
+{
+	WmRect full = { 0, 0, wmwidth, wmheight };
+	WmRect rects_[64];
+	int n, i, cw, ch;
+	WmNode *leaves[64];
+	WmNode *stack[64];
+	int sp = 0;
+
+	n = wmrects(curtab()->root, full, rects_, 64);
+	stack[sp++] = curtab()->root;
+	i = 0;
+	while (sp > 0) {
+		WmNode *nd = stack[--sp];
+		if (!nd->a && !nd->b) {
+			if (i < 64)
+				leaves[i++] = nd;
+		} else {
+			if (nd->b) stack[sp++] = nd->b;
+			if (nd->a) stack[sp++] = nd->a;
+		}
+	}
+	for (i = 0; i < n; i++) {
+		WmPane *p = leaves[i]->pane;
+		cw = rects_[i].w > 0 ? rects_[i].w / wmcellw : 1;
+		ch = rects_[i].h > 0 ? rects_[i].h / wmcellh : 1;
+		if (cw < 1) cw = 1;
+		if (ch < 1) ch = 1;
+		if (p->term.col != cw || p->term.row != ch) {
+			stsetpane(p);
+			tresize(cw, ch);
+			if (p->cmdfd >= 0)
+				ttyresize(cw, ch);
+			p->stale = 0;
+		}
+	}
+	stsetpane(wmactivepane());
+	tfulldirt();
+}
+
+void
+wmsplit(WmPane *p, int dir)
+{
+	WmNode *leaf = p->node, *nn, *old;
+	WmPane *np;
+
+	np = newpane();
+	nn = newnode(np);
+	old = newnode(p);
+	old->a = leaf->a;
+	old->b = leaf->b;
+	old->split = leaf->split;
+	old->ratio = leaf->ratio;
+
+	leaf->a = old;
+	leaf->b = nn;
+	leaf->split = dir;
+	leaf->ratio = 0.5f;
+	leaf->pane = NULL;
+	old->parent = leaf;
+	nn->parent = leaf;
+	p->node = old;
+
+	stsetpane(np);
+	tnew(1, 1);
+	ttynewpane(np, NULL, NULL, NULL, NULL, NULL);
+	wmactivate(np);
+	relayout();
+}
+
+/* remove leaf n, promoting its sibling */
+void
+wmclose(WmNode *n)
+{
+	WmNode *sib, *par, *gp;
+
+	if (!n || n->a || n->b)
+		return;
+	par = n->parent;
+	if (!par) {
+		/* last leaf: keep a fresh pane so the tree stays valid */
+		return;
+	}
+	sib = (par->a == n) ? par->b : par->a;
+	gp = par->parent;
+	if (gp) {
+		if (gp->a == par) gp->a = sib;
+		else              gp->b = sib;
+		sib->parent = gp;
+	} else {
+		curtab()->root = sib;
+		sib->parent = NULL;
+	}
+	if (curtab()->active == n)
+		curtab()->active = sib;
+	freeleaf(n);
+	if (sib->pane) {
+		stsetpane(sib->pane);
+		curtab()->active = sib;
+	}
+	relayout();
+}
+
+void
+wmratio(WmNode *n, float delta)
+{
+	if (!n || (!n->a && !n->b))
+		return;
+	n->ratio += delta;
+	if (n->ratio < 0.1f) n->ratio = 0.1f;
+	if (n->ratio > 0.9f) n->ratio = 0.9f;
+	relayout();
+}
+
+static void
+equalize(WmNode *n)
+{
+	if (!n || (!n->a && !n->b))
+		return;
+	n->ratio = 0.5f;
+	equalize(n->a);
+	equalize(n->b);
+}
+
+void
+wmequalize(WmTab *t)
+{
+	if (!t)
+		return;
+	equalize(t->root);
+	relayout();
+}
+
+void
+wmactivate(WmPane *p)
+{
+	if (!p || !p->node)
+		return;
+	curtab()->active = p->node;
+	stsetpane(p);
+	relayout();
+}
+
+WmNode *
+wmatpoint(int x, int y)
+{
+	WmRect full = { 0, 0, wmwidth, wmheight };
+	WmRect rs[64];
+	WmNode *leaves[64], *stack[64];
+	int n, i, sp = 0, k = 0;
+
+	n = wmrects(curtab()->root, full, rs, 64);
+	stack[sp++] = curtab()->root;
+	while (sp > 0) {
+		WmNode *nd = stack[--sp];
+		if (!nd->a && !nd->b) {
+			if (k < 64) leaves[k++] = nd;
+		} else {
+			if (nd->b) stack[sp++] = nd->b;
+			if (nd->a) stack[sp++] = nd->a;
+		}
+	}
+	for (i = 0; i < n && i < k; i++) {
+		if (x >= rs[i].x && x < rs[i].x + rs[i].w &&
+		    y >= rs[i].y && y < rs[i].y + rs[i].h)
+			return leaves[i];
+	}
+	return NULL;
 }

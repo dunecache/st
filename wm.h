@@ -23,6 +23,7 @@ struct WmPane {
 	int exited;      /* child exited */
 	char *title;     /* OSC title, or NULL */
 	char *cwd;       /* last known cwd, or NULL */
+	WmNode *node;    /* owning leaf */
 };
 
 struct WmNode {
@@ -52,5 +53,16 @@ struct WmWs {
 /* wm.c API */
 void wminit(void);
 WmPane *wmactivepane(void);
+WmTab *wmactivetabp(void);
+WmWs *wmactivewsp(void);
+void wmresize(int, int);
+void wmsetgap(int);
+int wmrects(WmNode *, WmRect, WmRect *, int);
+void wmsplit(WmPane *, int);
+void wmclose(WmNode *);
+void wmratio(WmNode *, float);
+void wmequalize(WmTab *);
+void wmactivate(WmPane *);
+WmNode *wmatpoint(int, int);
 
 #endif /* WM_H */

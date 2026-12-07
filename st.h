@@ -179,6 +179,7 @@ void ttywrite(const char *, size_t, int);
 
 void stsetpane(WmPane *);
 int ttynewpane(WmPane *, const char *, const char *, char *, const char *, char **);
+void tfulldirt(void);
 void resettitle(void);
 
 void selclear(void);
