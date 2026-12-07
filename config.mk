@@ -14,6 +14,9 @@ X11LIB = /usr/X11R6/lib
 
 PKG_CONFIG = pkg-config
 
+# session persistence (SQLite); set USE_SQLITE=0 to build without it
+USE_SQLITE ?= 1
+
 # includes and libs
 INCS = -I$(X11INC) \
        `$(PKG_CONFIG) --cflags glib-2.0` \
@@ -33,6 +36,12 @@ LIBS = -L$(X11LIB) -lm -lrt -lX11 -lutil -lXft -lgd \
 STCPPFLAGS = -DVERSION=\"$(VERSION)\" -DICON=\"$(ICONPREFIX)/$(ICONNAME)\" -D_XOPEN_SOURCE=600
 STCFLAGS = -O2 $(INCS) $(STCPPFLAGS) $(CPPFLAGS) $(CFLAGS)
 STLDFLAGS = $(LIBS) $(LDFLAGS)
+
+ifeq ($(USE_SQLITE),1)
+INCS    += `$(PKG_CONFIG) --cflags sqlite3`
+LIBS    += `$(PKG_CONFIG) --libs sqlite3`
+STCPPFLAGS += -DUSE_SQLITE=1
+endif
 
 # OpenBSD:
 #CPPFLAGS = -DVERSION=\"$(VERSION)\" -D_XOPEN_SOURCE=600 -D_BSD_SOURCE

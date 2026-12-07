@@ -268,6 +268,7 @@ static char **opt_cmd  = NULL;
 static char *opt_embed = NULL;
 static char *opt_font  = NULL;
 static char *opt_io    = NULL;
+static char *opt_restore = NULL;
 static char *opt_line  = NULL;
 static char *opt_name  = NULL;
 static char *opt_title = NULL;
@@ -754,8 +755,7 @@ cresize(int width, int height)
 	wmcellmetrics(win.cw, win.ch);
 	tresize(col, row);
 	xresize(col, row);
-	ttyresize(win.tw, win.th);
-}
+	ttyresize(win.tw, win.th);}
 
 void
 xresize(int col, int row)
@@ -2260,6 +2260,7 @@ run(void)
 
 	ttyfd = ttynewpane(wmactivepane(), NULL, opt_line, shell, opt_io, opt_cmd);
 	cresize(w, h);
+	wmspawnpending();
 
 	for (timeout = -1, drawing = 0, lastblink = (struct timespec){0};;) {
 		int maxfd = MAX(xfd, ttyfd);
@@ -2575,6 +2576,9 @@ main(int argc, char *argv[])
 	case 'o':
 		opt_io = EARGF(usage());
 		break;
+	case 'R':
+		opt_restore = EARGF(usage());
+		break;
 	case 'l':
 		opt_line = EARGF(usage());
 		break;
@@ -2615,6 +2619,18 @@ run:
 	rows = MAX(rows, 1);
 	signal(SIGUSR1, reload);
 	wminit();
+	if (opt_restore) {
+		char path[PATH_MAX], *dir;
+
+		dir = getenv("XDG_STATE_HOME");
+		if (dir && *dir)
+			snprintf(path, sizeof(path), "%s/st/st.sqlite3", dir);
+		else
+			snprintf(path, sizeof(path), "%s/.local/state/st/st.sqlite3",
+				getenv("HOME") ? getenv("HOME") : ".");
+		if (session_open(path) == 0)
+			wmrestore(opt_restore);
+	}
 	tnew(cols, rows);
 	xinit(cols, rows);
 	xsetenv();

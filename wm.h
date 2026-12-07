@@ -9,6 +9,7 @@
 #include <X11/keysym.h>
 
 #include "st.h"
+#include "session.h"
 
 typedef struct WmPane WmPane;
 typedef struct WmNode WmNode;
@@ -65,11 +66,15 @@ int wmfdread(fd_set *);
 void wmrestorepane(void);
 int wmkey(XKeyEvent *, KeySym, char *, int);
 int wmmodeget(void);
-int wmoverlaylines(char **, int *, int *);
-void wmtitle(WmPane *, const char *);
+int wmoverlaylines(char **, int *, int *);void wmtitle(WmPane *, const char *);
 const char *wmwsname(void);
 const char *wmtabname(void);
 void xapplytitle(const char *);
+int wmflatten(SessionRow **, int *);
+int wmrebuild(const SessionRow *, int);
+void wmsave(const char *);
+void wmrestore(const char *);
+void wmspawnpending(void);
 void wmresize(int, int);
 void wmcellmetrics(int, int);
 void wmsetgap(int);

@@ -250,6 +250,12 @@ static MouseShortcut mshortcuts[] = {
 unsigned int wm_entry = ControlMask|ShiftMask;
 unsigned long wm_entrykey = XK_space;
 
+/* session persistence ([wm.session] in future TOML) */
+int wm_session_enabled = 1;
+char wm_session_path[PATH_MAX] = "";
+char wm_restore[16] = "off";    /* "off" | "last" | "<name>" */
+int wm_project_git = 1;
+
 MouseKey mkeys[] = {
   /* button               mask            function        argument */
   { Button4,              XK_NO_MOD,      kscrollup,      {.i =  mousescrollincrement} },

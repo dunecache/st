@@ -175,6 +175,151 @@ wmtitle(WmPane *p, const char *s)
 	p->title = s ? xstrdup(s) : NULL;
 }
 
+/* flatten the active workspace tree into session rows */
+static int
+flatnode(WmNode *n, int parent, int slot, SessionRow *rows, int i)
+{
+	SessionRow *r = &rows[i];
+
+	r->ws = 0;
+	r->wsname = defaultws->name;
+	r->project = defaultws->project;
+	r->tab = 0;
+	r->tabname = curtab()->name;
+	r->pane = i;
+	r->parent = parent;
+	r->slot = slot;
+	r->split = n->split;
+	r->ratio = n->ratio;
+	r->leaf = (!n->a && !n->b);
+	r->cwd = n->pane ? n->pane->cwd : NULL;
+	r->title = n->pane ? n->pane->title : NULL;
+	r->cmd = NULL;
+	i++;
+	if (n->a)
+		i = flatnode(n->a, r->pane, 0, rows, i);
+	if (n->b)
+		i = flatnode(n->b, r->pane, 1, rows, i);
+	return i;
+}
+
+int
+wmflatten(SessionRow **out, int *n)
+{
+	SessionRow *rows = calloc(256, sizeof(SessionRow));
+	int k = 0;
+
+	if (!rows)
+		return -1;
+	k = flatnode(curtab()->root, -1, 0, rows, 0);
+	*out = rows;
+	*n = k;
+	return 0;
+}
+
+/* rebuild a tree from rows (pos-indexed, parent/slot) */
+static WmNode *
+buildnode(const SessionRow *rows, int n, int idx)
+{
+	WmNode *nd = calloc(1, sizeof(*nd));
+	int i;
+
+	nd->ratio = rows[idx].ratio > 0 ? rows[idx].ratio : 0.5f;
+	nd->split = rows[idx].split;
+	if (rows[idx].leaf) {
+		nd->pane = calloc(1, sizeof(WmPane));
+		nd->pane->cmdfd = -1;
+		nd->pane->node = nd;
+		nd->pane->cwd = rows[idx].cwd ? xstrdup(rows[idx].cwd) : NULL;
+		nd->pane->title = rows[idx].title ? xstrdup(rows[idx].title) : NULL;
+		return nd;
+	}
+	for (i = idx + 1; i < n; i++) {
+		if (rows[i].parent != rows[idx].pane)
+			continue;
+		if (rows[i].slot == 0)
+			nd->a = buildnode(rows, n, i);
+		else
+			nd->b = buildnode(rows, n, i);
+	}
+	return nd;
+}
+
+int
+wmrebuild(const SessionRow *rows, int n)
+{
+	WmNode *root, *lv[64];
+	int i, k;
+
+	if (n <= 0)
+		return -1;
+	root = buildnode(rows, n, 0);
+	curtab()->root = root;
+	curtab()->active = root;
+	{
+		WmNode *nd = root;
+		while (nd->a || nd->b)
+			nd = nd->a ? nd->a : nd->b;
+		curtab()->active = nd;
+		wmpane = nd->pane;
+	}
+	/* allocate screen state for every leaf before anything draws */
+	k = leaves(root, lv, 64);
+	for (i = 0; i < k; i++) {
+		stsetpane(lv[i]->pane);
+		tnew(1, 1);
+	}
+	stsetpane(wmpane);
+	return 0;
+}
+
+void
+wmsave(const char *name)
+{
+	SessionRow *rows;
+	int n;
+
+	if (!session_available())
+		return;
+	if (wmflatten(&rows, &n) < 0)
+		return;
+	session_save(name, rows, n);
+	free(rows);
+}
+
+void
+wmrestore(const char *name)
+{
+	SessionRow *rows;
+	int n;
+
+	if (!session_available())
+		return;
+	if (session_restore(name, &rows, &n) < 0)
+		return;
+	wmrebuild(rows, n);
+	free(rows);
+}
+
+/* spawn a shell for every visible leaf that has no pty yet (restored panes) */
+void
+wmspawnpending(void)
+{
+	WmNode *lv[64];
+	int n, i;
+
+	n = leaves(curtab()->root, lv, 64);
+	for (i = 0; i < n; i++) {
+		WmPane *p = lv[i]->pane;
+		if (p && p->cmdfd < 0) {
+			stsetpane(p);
+			tnew(1, 1);
+			ttynewpane(p, p->cwd, NULL, NULL, NULL, NULL);
+		}
+	}
+	stsetpane(wmpane);
+}
+
 const char *
 wmwsname(void)
 {

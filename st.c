@@ -120,11 +120,9 @@ typedef struct {
 } STREscape;
 
 static void execsh(char *, char **);
-static char *getcwd_by_pid(pid_t pid);
 static void stty(char **);
 static void sigchld(int);
 static void ttywriteraw(const char *, size_t);
-
 static void csidump(void);
 static void csihandle(void);
 static void csiparse(void);
@@ -1069,7 +1067,8 @@ newterm(const Arg* a)
 	}
 }
 
-static char *getcwd_by_pid(pid_t pgid) {
+char *
+getcwd_by_pid(pid_t pgid) {
 	char buf[32];
 	snprintf(buf, sizeof buf, "/proc/%d/cwd", pgid);
 	return realpath(buf, NULL);

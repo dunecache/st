@@ -180,6 +180,7 @@ void ttywrite(const char *, size_t, int);
 void stsetpane(WmPane *);
 int ttynewpane(WmPane *, const char *, const char *, char *, const char *, char **);
 void tfulldirt(void);
+char *getcwd_by_pid(pid_t);
 void resettitle(void);
 
 void selclear(void);
