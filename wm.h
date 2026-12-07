@@ -5,6 +5,9 @@
 
 #include <sys/types.h>
 
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+
 #include "st.h"
 
 typedef struct WmPane WmPane;
@@ -35,6 +38,8 @@ struct WmNode {
 
 typedef struct { int x, y, w, h; } WmRect;
 
+enum { WM_OFF = 0, WM_MENU, WM_RENAME, WM_QUICK };
+
 struct WmTab {
 	int id;
 	char *name;
@@ -58,6 +63,8 @@ WmWs *wmactivewsp(void);
 void wmfdset(fd_set *, int *, WmPane *);
 int wmfdread(fd_set *);
 void wmrestorepane(void);
+int wmkey(XKeyEvent *, KeySym, char *, int);
+int wmmodeget(void);
 void wmresize(int, int);
 void wmcellmetrics(int, int);
 void wmsetgap(int);

@@ -242,6 +242,14 @@ static MouseShortcut mshortcuts[] = {
 #define MODKEY Mod1Mask
 #define TERMMOD (Mod4Mask|ShiftMask)
 
+/*
+ * Workspace-manager interaction mode (overlay menu / quick switch / rename).
+ * Default is Ctrl+Shift+Space, which is in no shortcuts[] row and is not
+ * Super+Space. Set wm_entrykey = 0 for IPC-only (no key).
+ */
+unsigned int wm_entry = ControlMask|ShiftMask;
+unsigned long wm_entrykey = XK_space;
+
 MouseKey mkeys[] = {
   /* button               mask            function        argument */
   { Button4,              XK_NO_MOD,      kscrollup,      {.i =  mousescrollincrement} },

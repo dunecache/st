@@ -8,6 +8,10 @@
 static WmWs *defaultws;
 static WmPane *wmpane;   /* active pane */
 static int panegap = 1;
+static int wmmode = WM_OFF;
+static int wmsel;        /* overlay selection */
+static char wmbuf[128];  /* rename buffer */
+static int wmbuflen;
 static int wmwidth, wmheight;
 static int wmcellw = 1, wmcellh = 1;
 static int wmnextid = 1;
@@ -154,6 +158,95 @@ void
 wmrestorepane(void)
 {
 	stsetpane(wmpane);
+}
+
+int
+wmmodeget(void)
+{
+	return wmmode;
+}
+
+/* does ksym/state match the configured wm entry key? */
+static int
+entrymatch(KeySym ksym, unsigned int state)
+{
+	extern unsigned int wm_entry;
+	extern unsigned long wm_entrykey;
+
+	if (!wm_entrykey)
+		return 0;
+	if (ksym != (KeySym)wm_entrykey)
+		return 0;
+	return wm_entry == (state & ~(LockMask | Mod2Mask));
+}
+
+int
+wmkey(XKeyEvent *e, KeySym ksym, char *buf, int len)
+{
+	int dir = 0;
+
+	if (wmmode == WM_OFF) {
+		if (entrymatch(ksym, e->state)) {
+			wmmode = WM_MENU;
+			wmsel = 0;
+			return 1;
+		}
+		return 0;
+	}
+
+	/* interaction mode active: consume everything */
+	switch (wmmode) {
+	case WM_RENAME:
+		if (ksym == XK_Return) {
+			WmTab *t = curtab();
+			if (t->name) free(t->name);
+			wmbuf[wmbuflen] = '\0';
+			t->name = xstrdup(wmbuflen ? wmbuf : "tab");
+			wmmode = WM_OFF;
+		} else if (ksym == XK_Escape) {
+			wmmode = WM_OFF;
+		} else if (ksym == XK_BackSpace) {
+			if (wmbuflen > 0) wmbuflen--;
+		} else if (len > 0) {
+			int i;
+			for (i = 0; i < len && wmbuflen < (int)sizeof(wmbuf)-1; i++)
+				wmbuf[wmbuflen++] = buf[i];
+		}
+		tfulldirt();
+		return 1;
+	case WM_MENU:
+	case WM_QUICK:
+	default:
+		if (ksym == XK_Escape) {
+			wmmode = WM_OFF;
+		} else if (ksym == XK_Return) {
+			wmmode = WM_OFF;
+			wmactivate(wmpane);
+		} else if (ksym == 's') {
+			wmsplit(wmpane, 'h');
+			wmmode = WM_OFF;
+		} else if (ksym == 'v') {
+			wmsplit(wmpane, 'v');
+			wmmode = WM_OFF;
+		} else if (ksym == 'x') {
+			WmNode *n = wmpane->node;
+			if (n->parent) wmclose(n);
+			wmmode = WM_OFF;
+		} else if (ksym == 'r') {
+			wmmode = WM_RENAME;
+			wmbuflen = 0;
+			wmbuf[0] = '\0';
+		} else if (ksym == XK_Tab || ksym == XK_Down || ksym == 'j') {
+			dir = 1;
+			wmsel += dir;
+		} else if (ksym == XK_ISO_Left_Tab || ksym == XK_Up || ksym == 'k') {
+			dir = -1;
+			wmsel += dir;
+		}
+		if (wmsel < 0) wmsel = 0;
+		tfulldirt();
+		return 1;
+	}
 }
 
 void
