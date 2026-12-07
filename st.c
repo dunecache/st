@@ -2893,6 +2893,8 @@ draw(void)
 	xsetdraworigin(0, 0);
 	xsetdrawclip(0, 0, 0, 0);
 	stsetpane(active);
+	if (wmmodeget())
+		xdrawoverlay();
 	xfinishdraw();
 
 	struct timespec now;

@@ -1849,6 +1849,59 @@ xsetdrawclip(int x, int y, int w, int h)
 }
 
 void
+xdrawoverlay(void)
+{
+	char *lines[64];
+	Glyph g;
+	Line tmp;
+	int nsel, n, i, j, pw, ph, px, py, maxw, cols;
+
+	if (!wmoverlaylines(lines, &nsel, &n))
+		return;
+
+	maxw = 0;
+	for (i = 0; i < n; i++) {
+		int l = strlen(lines[i]);
+		if (l > maxw) maxw = l;
+	}
+	pw = (maxw + 4) * win.cw;
+	ph = (n + 2) * win.ch;
+	if (pw > win.w) pw = win.w;
+	if (ph > win.h) ph = win.h;
+	px = (win.w - pw) / 2;
+	py = (win.h - ph) / 2;
+	cols = pw / win.cw;
+
+	/* panel background */
+	XftDrawRect(xw.draw, &dc.col[defaultbg], px, py, pw, ph);
+	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py, pw, 1);
+	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py+ph-1, pw, 1);
+
+	tmp = xmalloc(cols * sizeof(Glyph));
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < cols; j++)
+			tmp[j] = (Glyph){ .u = ' ', .mode = 0,
+				.fg = defaultfg, .bg = defaultbg };
+		for (j = 0; j < cols && lines[i][j]; j++)
+			tmp[j].u = (unsigned char)lines[i][j];
+		if (i == nsel)
+			for (j = 0; j < cols; j++)
+				tmp[j].mode |= ATTR_REVERSE;
+		g = tmp[0];
+		(void)g;
+		for (j = 0; j < cols; ) {
+			int run = 1;
+			while (j + run < cols && tmp[j+run].mode == tmp[j].mode)
+				run++;
+			xdrawline(tmp, j, 1 + i, j + run);
+			j += run;
+		}
+	}
+	free(tmp);
+	XftDrawSetClip(xw.draw, None);
+}
+
+void
 xdrawline(Line line, int x1, int y1, int x2)
 {
 	int i, x, ox, numspecs, numspecs_cached;

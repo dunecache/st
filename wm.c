@@ -166,6 +166,43 @@ wmmodeget(void)
 	return wmmode;
 }
 
+/*
+ * Fill lines[] with overlay text rows (static storage, valid until next call)
+ * and set *nsel to the selected row and *n to the row count. Returns 0 when
+ * there is no overlay to draw.
+ */
+int
+wmoverlaylines(char **lines, int *nsel, int *n)
+{
+	WmTab *t = curtab();
+	WmNode *lv[64];
+	int k, i;
+
+	if (wmmode == WM_OFF)
+		return 0;
+
+	lines[0] = wmbuf;
+	*nsel = 0;
+	*n = 1;
+
+	if (wmmode == WM_RENAME) {
+		static char hdr[64];
+		snprintf(hdr, sizeof(hdr), "rename %s: ", t->name ? t->name : "tab");
+		lines[0] = hdr;
+		return 1;
+	}
+
+	k = leaves(t->root, lv, 64);
+	for (i = 0; i < k && i < 63; i++) {
+		static char rows[64][96];
+		snprintf(rows[i], 96, "%s pane %d", t->name ? t->name : "tab", i);
+		lines[i] = rows[i];
+	}
+	*n = k;
+	*nsel = wmsel % (k ? k : 1);
+	return 1;
+}
+
 /* does ksym/state match the configured wm entry key? */
 static int
 entrymatch(KeySym ksym, unsigned int state)

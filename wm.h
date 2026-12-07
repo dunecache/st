@@ -65,6 +65,7 @@ int wmfdread(fd_set *);
 void wmrestorepane(void);
 int wmkey(XKeyEvent *, KeySym, char *, int);
 int wmmodeget(void);
+int wmoverlaylines(char **, int *, int *);
 void wmresize(int, int);
 void wmcellmetrics(int, int);
 void wmsetgap(int);
