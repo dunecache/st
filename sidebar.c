@@ -391,6 +391,37 @@ readproc(const char *path, char *buf, size_t sz)
  * Append a matched AI process if not already present (dedup by pid).
  * comm-only when lite is set; otherwise also try cmdline argv[0] basename.
  */
+/* session status from process state: R=running, S/D/T=waiting, Z/X=completed */
+static const char *
+procstatus(int pid)
+{
+	char path[64], buf[128];
+	int fd, r;
+	char *rp, state = '?';
+
+	snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+	if ((fd = open(path, O_RDONLY)) < 0)
+		return "completed";
+	r = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (r <= 0)
+		return "completed";
+	buf[r] = '\0';
+	/* state is the field after the ')' that closes comm */
+	if ((rp = strrchr(buf, ')')) != NULL && rp[1] == ' ')
+		state = rp[2];
+	switch (state) {
+	case 'R': return "running";
+	case 'S':
+	case 'D':
+	case 'T':
+	case 't': return "waiting";
+	case 'Z':
+	case 'X': return "completed";
+	default:  return "running";
+	}
+}
+
 static void
 tryaiproc(int pid, int lite)
 {
@@ -418,7 +449,7 @@ tryaiproc(int pid, int lite)
 	}
 	if (sb.n >= sb.cap)
 		return;
-	sb_add('s', pid, SB_ACT_PANE, base, "running");
+	sb_add('s', pid, SB_ACT_PANE, base, procstatus(pid));
 }
 
 /* collect descendants of pid into out[] (bounded), returns count */
