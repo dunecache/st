@@ -4,7 +4,7 @@
 
 include config.mk
 
-SRC = st.c x.c boxdraw.c hb.c wm.c session.c ipc.c palette.c
+SRC = st.c x.c boxdraw.c hb.c wm.c session.c ipc.c palette.c sidebar.c
 OBJ = $(SRC:.c=.o)
 
 all: options st
@@ -28,6 +28,7 @@ wm.o: st.h wm.h session.h
 session.o: st.h session.h
 ipc.o: st.h wm.h ipc.h
 palette.o: st.h wm.h palette.h
+sidebar.o: st.h wm.h sidebar.h
 boxdraw.o: config.h st.h boxdraw_data.h
 
 $(OBJ): config.h config.mk
