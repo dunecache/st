@@ -2011,7 +2011,7 @@ xsbdrawifvisible(void)
 		return;
 
 	maxw = 24;
-	for (i = 0; i < n && i < 16; i++) {
+	for (i = top; i < n && i < top + 16; i++) {
 		int l = strlen(items[i].label) + strlen(items[i].sublabel) + 3;
 		if (l > maxw) maxw = l;
 	}
