@@ -34,3 +34,49 @@ sleep 2
 u1=$(awk '{print $14+$15}' /proc/$SPID/stat 2>/dev/null || echo 0)
 wait $SPID 2>/dev/null
 echo "  $(( u1 - u0 )) (expected ~0-1)"
+
+# RSS and switch latency across pane counts, driven over IPC
+if command -v python3 >/dev/null; then
+	export XDG_RUNTIME_DIR="$TMP/rt2"; mkdir -p "$XDG_RUNTIME_DIR"
+	"$ST" -e sh -c 'sleep 60' >/dev/null 2>&1 &
+	SPID=$!
+	sleep 2
+	SOCK="$XDG_RUNTIME_DIR/st/latest"
+	for _ in $(seq 20); do [ -S "$SOCK" ] && break; sleep 0.2; done
+	echo "RSS and switch latency by pane count:"
+	python3 - "$SOCK" "$SPID" <<'PY'
+import socket, sys, time, os
+sock, stpid = sys.argv[1], int(sys.argv[2])
+def q(cmd):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(sock); s.sendall(cmd.encode() + b"\n"); d = b""
+    while not (d.endswith(b".\n") or d.startswith(b"ERR")):
+        x = s.recv(4096)
+        if not x: break
+        d += x
+    s.close(); return d
+def rss():
+    try:
+        for l in open("/proc/%d/status" % stpid):
+            if l.startswith("VmRSS"): return int(l.split()[1])
+    except OSError: return 0
+    return 0
+for target in (1, 4, 8):
+    while True:
+        info = q("info").decode()
+        npane = 0
+        # count panes via repeated split; use tab list as proxy is unavailable,
+        # so track our own splits
+        break
+    # split up to target panes
+    n = 1
+    while n < target:
+        q("pane split h"); n += 1
+    t0 = time.time()
+    for _ in range(50):
+        q("ping")
+    dt = (time.time() - t0) / 50 * 1000
+    print("  panes=%d  RSS=%d kB  ping=%.2f ms" % (n, rss(), dt))
+PY
+	kill $SPID 2>/dev/null
+fi
