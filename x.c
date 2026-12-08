@@ -1984,6 +1984,81 @@ xpadrawifvisible(void)
 }
 
 void
+xsbdrawifvisible(void)
+{
+	int n, sel, top, i, j, rows, cols, pw, ph, px, py, maxw, row0y;
+	const SItem *items;
+	char line[256];
+	Line tmp;
+	static int sb_lastw = -1, sb_lasth = -1;
+
+	if (!sb_visible())
+		return;
+	items = sb_items(&n, &sel, &top);
+	if (!items)
+		return;
+
+	/* lazy geometry recompute on window size change */
+	if (win.w != sb_lastw || win.h != sb_lasth) {
+		sb_lastw = win.w;
+		sb_lasth = win.h;
+	}
+
+	maxw = 24;
+	for (i = 0; i < n && i < 16; i++) {
+		int l = strlen(items[i].label) + strlen(items[i].sublabel) + 3;
+		if (l > maxw) maxw = l;
+	}
+	pw = (maxw + 4) * win.cw;
+	rows = (win.h - 2 * win.ch) / win.ch;
+	rows = rows < 0 ? 0 : rows;
+	if (rows < 1) rows = 1;
+	if (n > 0 && rows > n) rows = n;
+	ph = (rows + 1) * win.ch;
+	if (pw > win.w) pw = win.w;
+	if (ph > win.h) ph = win.h;
+	px = (win.w - pw) / 2;
+	py = (win.h - ph) / 2;
+	cols = pw / win.cw;
+	row0y = py;
+
+	sb_setpanel(px, py, pw, ph, row0y, win.ch, rows);
+
+	XftDrawRect(xw.draw, &dc.col[defaultbg], px, py, pw, ph);
+	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py, pw, 1);
+	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py+ph-1, pw, 1);
+
+	tmp = xmalloc(cols * sizeof(Glyph));
+	for (i = 0; i < rows; i++) {
+		int idx = top + i;
+		for (j = 0; j < cols; j++)
+			tmp[j] = (Glyph){ .u = ' ', .mode = 0,
+				.fg = defaultfg, .bg = defaultbg };
+		if (idx >= n)
+			break;
+		snprintf(line, sizeof(line), " %c %s%s%s",
+			items[idx].kind,
+			items[idx].label,
+			items[idx].sublabel[0] ? "  " : "",
+			items[idx].sublabel);
+		if (idx == sel)
+			for (j = 0; j < cols; j++)
+				tmp[j].mode |= ATTR_REVERSE;
+		for (j = 0; j < cols && line[j]; j++)
+			tmp[j].u = (unsigned char)line[j];
+		for (j = 0; j < cols; ) {
+			int run = 1;
+			while (j + run < cols && tmp[j+run].mode == tmp[j].mode)
+				run++;
+			xdrawline(tmp, j, i, j + run);
+			j += run;
+		}
+	}
+	free(tmp);
+	XftDrawSetClip(xw.draw, None);
+}
+
+void
 xdrawline(Line line, int x1, int y1, int x2)
 {
 	int i, x, ox, numspecs, numspecs_cached;

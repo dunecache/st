@@ -41,6 +41,7 @@ void xsetdraworigin(int, int);
 void xsetdrawclip(int, int, int, int);
 void xdrawoverlay(void);
 void xpadrawifvisible(void);
+void xsbdrawifvisible(void);
 void xsynchint(int);
 int xsyncdefer(void);
 void xsetpointermotion(int);
