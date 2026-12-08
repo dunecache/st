@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include "wm.h"
 
@@ -75,6 +76,50 @@ freeleaf(WmNode *n)
 	freeleaf(n->b);
 	free(n->pane);
 	free(n);
+}
+
+/* deepest ancestor of dir containing a .git entry, or NULL */
+static char *
+gitroot(const char *dir)
+{
+	char path[PATH_MAX], *slash, found[PATH_MAX] = "";
+	struct stat sb;
+
+	if (!dir)
+		return NULL;
+	snprintf(path, sizeof(path), "%s", dir);
+	for (;;) {
+		char g[PATH_MAX];
+		snprintf(g, sizeof(g), "%s/.git", path);
+		if (stat(g, &sb) == 0) {
+			snprintf(found, sizeof(found), "%s", path);
+			break;
+		}
+		slash = strrchr(path, '/');
+		if (!slash || slash == path)
+			break;
+		*slash = '\0';
+	}
+	return found[0] ? xstrdup(found) : NULL;
+}
+
+/* update the active workspace's project from the active pane cwd */
+void
+wmupdateproject(void)
+{
+	extern int wm_project_git;
+	char *cwd, *root;
+
+	if (!wm_project_git || !wmpane)
+		return;
+	if (!(cwd = getcwd_by_pid(wmpane->pid)))
+		return;
+	root = gitroot(cwd);
+	free(cwd);
+	if (root) {
+		free(defaultws->project);
+		defaultws->project = root;
+	}
 }
 
 void
@@ -355,6 +400,7 @@ wmspawnpending(void)
 		}
 	}
 	stsetpane(wmpane);
+	wmupdateproject();
 }
 
 /*
@@ -675,8 +721,14 @@ relayout(void)
 void
 wmsplit(WmPane *p, int dir)
 {
+	extern WmProfile wmprofiles[];
+	extern int wmprofile;
 	WmNode *leaf = p->node, *nn, *old;
+	WmNode *lv[64];
 	WmPane *np;
+
+	if (leaves(curtab()->root, lv, 64) >= wmprofiles[wmprofile].maxpanes)
+		return;
 
 	np = newpane();
 	nn = newnode(np);

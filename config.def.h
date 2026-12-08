@@ -256,6 +256,20 @@ char wm_session_path[PATH_MAX] = "";
 char wm_restore[16] = "off";    /* "off" | "last" | "<name>" */
 int wm_project_git = 1;
 
+/*
+ * [wm] profiles (TOML field names in the comment). maxpanes caps splits,
+ * persist gates SQLite, mousefocus is reserved for later stages.
+ */
+WmProfile wmprofiles[] = {
+	/* name          maxpanes persist ipc mousefocus */
+	{ "lite",        4,       0,      1,  0 },
+	{ "balanced",    8,       1,      1,  1 },
+	{ "performance", 16,      1,      1,  1 },
+};
+int wmprofile = 1;   /* [wm] profile */
+int panegap = 1;     /* [wm] panegap */
+float wm_ratio = 0.5f;
+
 MouseKey mkeys[] = {
   /* button               mask            function        argument */
   { Button4,              XK_NO_MOD,      kscrollup,      {.i =  mousescrollincrement} },
