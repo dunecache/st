@@ -173,8 +173,15 @@ wmfdset(fd_set *rfd, int *maxfd, WmPane *active)
 
 	n = leaves(curtab()->root, lv, 64);
 	for (i = 0; i < n; i++) {
-		fd = lv[i]->pane->cmdfd;
-		if (fd < 0 || (active && lv[i]->pane == active))
+		WmPane *p = lv[i]->pane;
+		/* close fds of panes whose child exited, at this safe point
+		 * (never inside the signal handler or a live pselect) */
+		if (p->exited && p->cmdfd >= 0 && p != active) {
+			close(p->cmdfd);
+			p->cmdfd = -1;
+		}
+		fd = p->cmdfd;
+		if (fd < 0 || (active && p == active))
 			continue;
 		FD_SET(fd, rfd);
 		if (fd > *maxfd)
@@ -191,7 +198,7 @@ wmfdread(fd_set *rfd)
 	n = leaves(curtab()->root, lv, 64);
 	for (i = 0; i < n; i++) {
 		fd = lv[i]->pane->cmdfd;
-		if (fd < 0 || !FD_ISSET(fd, rfd))
+		if (fd < 0 || lv[i]->pane->exited || !FD_ISSET(fd, rfd))
 			continue;
 		stsetpane(lv[i]->pane);
 		ttyread();
@@ -221,15 +228,21 @@ wmreapexited(pid_t p)
 	for (i = 0; i < n; i++) {
 		WmPane *pane = lv[i]->pane;
 		if (pane && pane->pid == p && pane != wmpane) {
-			if (pane->cmdfd >= 0) {
-				close(pane->cmdfd);
-				pane->cmdfd = -1;
-			}
+			/* mark only: closing the fd here would invalidate the fd_set
+			 * that the interrupted pselect is still using */
 			pane->exited = 1;
 			return pane;
 		}
 	}
 	return NULL;
+}
+
+/* number of leaves in the active tab */
+int
+wmleafcount(void)
+{
+	WmNode *lv[64];
+	return leaves(curtab()->root, lv, 64);
 }
 
 int

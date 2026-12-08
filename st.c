@@ -707,6 +707,15 @@ sigchld(int a)
 		return;
 	}
 
+	/* active pane exited: with siblings, close it and keep going; as the
+	 * last leaf, preserve the legacy exit semantics below */
+	if (wmleafcount() > 1) {
+		WmNode *n = wmactivepane()->node;
+		if (n->parent)
+			wmclose(n);
+		return;
+	}
+
 	if (WIFEXITED(stat) && WEXITSTATUS(stat))
 		die("child exited with status %d\n", WEXITSTATUS(stat));
 	else if (WIFSIGNALED(stat))

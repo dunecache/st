@@ -2263,11 +2263,16 @@ run(void)
 	ipcstart();
 
 	for (timeout = -1, drawing = 0, lastblink = (struct timespec){0};;) {
-		int maxfd = MAX(xfd, ttyfd);
+		int maxfd;
 		int paneready = 0;
 
+		/* the active pane's fd can change (split/close); never cache it */
+		ttyfd = wmactivepane()->cmdfd;
+		maxfd = MAX(xfd, ttyfd);
+
 		FD_ZERO(&rfd);
-		FD_SET(ttyfd, &rfd);
+		if (ttyfd >= 0)
+			FD_SET(ttyfd, &rfd);
 		FD_SET(xfd, &rfd);
 		wmfdset(&rfd, &maxfd, wmactivepane());
 		if (ipcfd() >= 0) {
@@ -2296,7 +2301,7 @@ run(void)
 		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
 
-		if (FD_ISSET(ttyfd, &rfd))
+		if (ttyfd >= 0 && FD_ISSET(ttyfd, &rfd))
 			ttyread();
 		paneready = wmfdread(&rfd);
 		wmrestorepane();
@@ -2326,7 +2331,7 @@ run(void)
 		 * maximum latency intervals during `cat huge.txt`, and perfect
 		 * sync with periodic updates from animations/key-repeats/etc.
 		 */
-		if (FD_ISSET(ttyfd, &rfd) || xev || paneready) {
+		if ((ttyfd >= 0 && FD_ISSET(ttyfd, &rfd)) || xev || paneready) {
 			if (!drawing) {
 				trigger = now;
 				if (IS_SET(MODE_BLINK)) {
