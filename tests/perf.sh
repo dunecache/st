@@ -77,6 +77,12 @@ for target in (1, 4, 8):
         q("ping")
     dt = (time.time() - t0) / 50 * 1000
     print("  panes=%d  RSS=%d kB  ping=%.2f ms" % (n, rss(), dt))
+# sidebar show/hide latency
+t0 = time.time()
+for _ in range(50):
+    q("wm sidebar show"); q("wm sidebar hide")
+dt = (time.time() - t0) / 100 * 1000
+print("  sidebar show/hide=%.2f ms (p50 over 100)" % dt)
 PY
 	kill $SPID 2>/dev/null
 fi

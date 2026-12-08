@@ -39,6 +39,7 @@ st: $(OBJ)
 test: st
 	sh tests/vt-smoke.sh
 	sh tests/wm-smoke.sh
+	sh tests/sidebar-smoke.sh
 
 perf: st
 	sh tests/perf.sh
