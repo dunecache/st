@@ -297,6 +297,7 @@ int sb_rows = 16;
 
 /* processes recognised as AI harnesses for session detection */
 char *aicprocs[] = { "claude", "opencode", "codex", "aider", "cursor" };
+int aicproccount = 5;
 
 MouseKey mkeys[] = {
   /* button               mask            function        argument */

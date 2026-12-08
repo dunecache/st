@@ -2,6 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "sidebar.h"
 #include "wm.h"
@@ -80,6 +84,9 @@ sbuild(void)
 		sb_add('r', i, SB_ACT_PANE,
 			p->title ? p->title : "shell", buf);
 	}
+
+	/* AI sessions (bounded /proc scan) */
+	sb_ai_sessions();
 }
 
 void
@@ -238,4 +245,93 @@ sb_key(XKeyEvent *e)
 
 /* placeholder implementations completed in later tasks */
 int sb_click(XButtonEvent *e) { (void)e; return 0; }
-int sb_ai_sessions(void) { return 0; }
+
+/* basename match of an AI process name against aicprocs[] */
+static int
+isaiproc(const char *name)
+{
+	int i;
+
+	if (!name || !*name)
+		return 0;
+	for (i = 0; i < aicproccount; i++)
+		if (!strcmp(name, aicprocs[i]))
+			return 1;
+	return 0;
+}
+
+/* read a small /proc file into buf, return length or -1 */
+static int
+readproc(const char *path, char *buf, size_t sz)
+{
+	int fd, n;
+
+	if ((fd = open(path, O_RDONLY)) < 0)
+		return -1;
+	n = read(fd, buf, sz - 1);
+	close(fd);
+	if (n < 0)
+		return -1;
+	buf[n] = '\0';
+	return n;
+}
+
+/*
+ * Scan /proc for running AI harnesses (exact basename/comm match against
+ * aicprocs[]) and append kind-'s' items. Returns the number added.
+ */
+int
+sb_ai_sessions(void)
+{
+	DIR *d;
+	struct dirent *de;
+	char path[64], buf[256], base[64];
+	int added = 0, mypid = (int)getpid();
+	struct timespec t0, now;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	if (!(d = opendir("/proc")))
+		return 0;
+
+	while ((de = readdir(d)) != NULL) {
+		char *slash;
+		int pid;
+
+		if (de->d_name[0] < '0' || de->d_name[0] > '9')
+			continue;
+		pid = atoi(de->d_name);
+		if (pid <= 0 || pid == mypid)
+			continue;
+
+		/* budget gate: stop scanning if we've spent too long */
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if (TIMEDIFF(now, t0) > 3)
+			break;
+
+		snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+		if (readproc(path, buf, sizeof(buf)) <= 0)
+			continue;
+		buf[strcspn(buf, "\n")] = '\0';
+		snprintf(base, sizeof(base), "%s", buf);
+
+		if (!isaiproc(base)) {
+			/* fall back to argv[0] basename from cmdline */
+			snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
+			if (readproc(path, buf, sizeof(buf)) <= 0)
+				continue;
+			if (!buf[0])
+				continue;
+			slash = strrchr(buf, '/');
+			snprintf(base, sizeof(base), "%s", slash ? slash + 1 : buf);
+			if (!isaiproc(base))
+				continue;
+		}
+
+		if (sb.n >= sb.cap)
+			break; /* matched items capped */
+		sb_add('s', pid, SB_ACT_PANE, base, "running");
+		added++;
+	}
+	closedir(d);
+	return added;
+}
