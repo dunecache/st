@@ -21,6 +21,8 @@ static struct {
 	int rectvalid;
 } sb;
 
+static int readproc(const char *path, char *buf, size_t sz);
+
 static SItem *
 sb_add(char kind, int id, int action, const char *label, const char *sublabel)
 {
@@ -73,16 +75,39 @@ sbuild(void)
 			pane->title ? pane->title : "session", buf);
 	}
 
-	/* processes: one row per pane */
+	/* processes: one row per pane, showing the foreground job */
 	n = wmleaves(lv, 64);
 	for (i = 0; i < n; i++) {
 		WmPane *p = lv[i]->pane;
+		char comm[64] = "";
+		pid_t pgid;
+
 		if (!p)
 			continue;
-		snprintf(buf, sizeof(buf), "pane %d%s", i,
-			p->exited ? " (exited)" : "");
-		sb_add('r', i, SB_ACT_PANE,
-			p->title ? p->title : "shell", buf);
+		if (p->exited) {
+			snprintf(buf, sizeof(buf), "pane %d (exited)", i);
+			sb_add('r', i, SB_ACT_PANE, "exited", buf);
+			continue;
+		}
+		pgid = p->cmdfd >= 0 ? tcgetpgrp(p->cmdfd) : -1;
+		if (pgid > 0) {
+			char path[64];
+			snprintf(path, sizeof(path), "/proc/%d/comm", (int)pgid);
+			if (readproc(path, comm, sizeof(comm)) <= 0)
+				comm[0] = '\0';
+			comm[strcspn(comm, "\n")] = '\0';
+		}
+		if (!comm[0]) {
+			/* no foreground pgrp: fall back to the shell */
+			char path[64];
+			snprintf(path, sizeof(path), "/proc/%d/comm", (int)p->pid);
+			if (readproc(path, comm, sizeof(comm)) > 0)
+				comm[strcspn(comm, "\n")] = '\0';
+			snprintf(buf, sizeof(buf), "pane %d shell", i);
+		} else {
+			snprintf(buf, sizeof(buf), "pane %d", i);
+		}
+		sb_add('r', i, SB_ACT_PANE, comm[0] ? comm : "shell", buf);
 	}
 
 	/* AI sessions (bounded /proc scan) */
