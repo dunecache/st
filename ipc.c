@@ -79,7 +79,7 @@ ipcserve(int fd)
 	int cfd;
 	char req[1024], resp[2048];
 	ssize_t n;
-	size_t off = 0;
+	size_t off = 0, wlen, woff = 0;
 
 	if ((cfd = accept(fd, NULL, NULL)) < 0)
 		return 0;
@@ -87,6 +87,8 @@ ipcserve(int fd)
 	/* read one line */
 	while (off < sizeof(req) - 1) {
 		n = read(cfd, req + off, 1);
+		if (n < 0 && errno == EINTR)
+			continue;
 		if (n <= 0)
 			break;
 		if (req[off] == '\n')
@@ -96,7 +98,15 @@ ipcserve(int fd)
 	req[off] = '\0';
 
 	wmipccommand(req, resp, sizeof(resp));
-	(void)!write(cfd, resp, strlen(resp));
+	wlen = strlen(resp);
+	while (woff < wlen) {
+		n = write(cfd, resp + woff, wlen - woff);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		woff += n;
+	}
 	close(cfd);
 	return 1;
 }

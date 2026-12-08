@@ -64,6 +64,7 @@ WmWs *wmactivewsp(void);
 void wmfdset(fd_set *, int *, WmPane *);
 int wmfdread(fd_set *);
 void wmrestorepane(void);
+WmPane *wmreapexited(pid_t);
 int wmkey(XKeyEvent *, KeySym, char *, int);
 int wmmodeget(void);
 int wmoverlaylines(char **, int *, int *);void wmtitle(WmPane *, const char *);

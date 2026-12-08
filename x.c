@@ -1864,7 +1864,6 @@ void
 xdrawoverlay(void)
 {
 	char *lines[64];
-	Glyph g;
 	Line tmp;
 	int nsel, n, i, j, pw, ph, px, py, maxw, cols;
 
@@ -1899,8 +1898,6 @@ xdrawoverlay(void)
 		if (i == nsel)
 			for (j = 0; j < cols; j++)
 				tmp[j].mode |= ATTR_REVERSE;
-		g = tmp[0];
-		(void)g;
 		for (j = 0; j < cols; ) {
 			int run = 1;
 			while (j + run < cols && tmp[j+run].mode == tmp[j].mode)

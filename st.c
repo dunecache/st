@@ -701,8 +701,11 @@ sigchld(int a)
 	if (p <= 0)
 		return;
 
-	if (p != pid)
+	if (p != pid) {
+		/* background pane: close its fd so pselect stops spinning on EOF */
+		wmreapexited(p);
 		return;
+	}
 
 	if (WIFEXITED(stat) && WEXITSTATUS(stat))
 		die("child exited with status %d\n", WEXITSTATUS(stat));
@@ -813,6 +816,15 @@ ttyread(void)
 	if ((ret = read(cmdfd, curp->rbuf+curp->rlen,
 			sizeof(curp->rbuf)-curp->rlen)) < 0)
 		die("couldn't read from shell: %s\n", strerror(errno));
+	if (ret == 0) {
+		/* EOF: the pty is gone; stop polling it to avoid a busy loop */
+		if (cmdfd >= 0) {
+			close(cmdfd);
+			cmdfd = -1;
+		}
+		curp->exited = 1;
+		return 0;
+	}
 	curp->rlen += ret;
 
 	written = twrite(curp->rbuf, curp->rlen, 0);
@@ -1031,6 +1043,19 @@ treset(void)
 void
 tnew(int col, int row)
 {
+	int i;
+
+	/* release any previous screen state (tnew may run twice per pane during
+	 * restore); a fresh calloc'd pane has NULL pointers so this is a no-op */
+	for (i = 0; i < term.row; i++) {
+		free(term.line[i]);
+		free(term.alt[i]);
+	}
+	free(term.line);
+	free(term.alt);
+	free(term.dirty);
+	free(term.tabs);
+
 	term = (Term){ .c = { .attr = { .fg = defaultfg, .bg = defaultbg } } };
 	clock_gettime(CLOCK_MONOTONIC, &term.last_ximspot_update);
 	tresize(col, row);

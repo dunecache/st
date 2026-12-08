@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "wm.h"
 
@@ -160,6 +161,32 @@ wmrestorepane(void)
 	stsetpane(wmpane);
 }
 
+/*
+ * A child exited. For a non-active pane, close its pty and mark it exited so
+ * the event loop stops polling a dead fd. Pure pointer walk + close(), safe in
+ * a signal handler (no allocation). Returns the pane, or NULL if not found.
+ */
+WmPane *
+wmreapexited(pid_t p)
+{
+	WmNode *lv[64];
+	int n, i;
+
+	n = leaves(curtab()->root, lv, 64);
+	for (i = 0; i < n; i++) {
+		WmPane *pane = lv[i]->pane;
+		if (pane && pane->pid == p && pane != wmpane) {
+			if (pane->cmdfd >= 0) {
+				close(pane->cmdfd);
+				pane->cmdfd = -1;
+			}
+			pane->exited = 1;
+			return pane;
+		}
+	}
+	return NULL;
+}
+
 int
 wmmodeget(void)
 {
@@ -177,9 +204,13 @@ wmtitle(WmPane *p, const char *s)
 
 /* flatten the active workspace tree into session rows */
 static int
-flatnode(WmNode *n, int parent, int slot, SessionRow *rows, int i)
+flatnode(WmNode *n, int parent, int slot, SessionRow *rows, int i, int cap)
 {
-	SessionRow *r = &rows[i];
+	SessionRow *r;
+
+	if (i >= cap)
+		return i;
+	r = &rows[i];
 
 	r->ws = 0;
 	r->wsname = defaultws->name;
@@ -197,21 +228,22 @@ flatnode(WmNode *n, int parent, int slot, SessionRow *rows, int i)
 	r->cmd = NULL;
 	i++;
 	if (n->a)
-		i = flatnode(n->a, r->pane, 0, rows, i);
+		i = flatnode(n->a, r->pane, 0, rows, i, cap);
 	if (n->b)
-		i = flatnode(n->b, r->pane, 1, rows, i);
+		i = flatnode(n->b, r->pane, 1, rows, i, cap);
 	return i;
 }
 
 int
 wmflatten(SessionRow **out, int *n)
 {
-	SessionRow *rows = calloc(256, sizeof(SessionRow));
+	int cap = 256;
+	SessionRow *rows = calloc(cap, sizeof(SessionRow));
 	int k = 0;
 
 	if (!rows)
 		return -1;
-	k = flatnode(curtab()->root, -1, 0, rows, 0);
+	k = flatnode(curtab()->root, -1, 0, rows, 0, cap);
 	*out = rows;
 	*n = k;
 	return 0;
@@ -221,25 +253,30 @@ wmflatten(SessionRow **out, int *n)
 static WmNode *
 buildnode(const SessionRow *rows, int n, int idx)
 {
-	WmNode *nd = calloc(1, sizeof(*nd));
+	WmNode *nd;
 	int i;
 
+	if (!(nd = calloc(1, sizeof(*nd))))
+		die("wm: out of memory\n");
 	nd->ratio = rows[idx].ratio > 0 ? rows[idx].ratio : 0.5f;
 	nd->split = rows[idx].split;
 	if (rows[idx].leaf) {
-		nd->pane = calloc(1, sizeof(WmPane));
+		if (!(nd->pane = calloc(1, sizeof(WmPane))))
+			die("wm: out of memory\n");
 		nd->pane->cmdfd = -1;
 		nd->pane->node = nd;
 		nd->pane->cwd = rows[idx].cwd ? xstrdup(rows[idx].cwd) : NULL;
 		nd->pane->title = rows[idx].title ? xstrdup(rows[idx].title) : NULL;
 		return nd;
 	}
+	/* children must come after the parent; stop at the first one that does
+	 * not descend from this node to keep the walk bounded and acyclic */
 	for (i = idx + 1; i < n; i++) {
 		if (rows[i].parent != rows[idx].pane)
 			continue;
-		if (rows[i].slot == 0)
+		if (rows[i].slot == 0 && !nd->a)
 			nd->a = buildnode(rows, n, i);
-		else
+		else if (rows[i].slot == 1 && !nd->b)
 			nd->b = buildnode(rows, n, i);
 	}
 	return nd;
@@ -329,11 +366,12 @@ int
 wmipccommand(char *line, char *out, size_t outsz)
 {
 	char *verb, *arg, *save = NULL;
-	char data[1024] = "";
 
 	verb = strtok_r(line, " \t\n", &save);
-	if (!verb)
-		return 0;
+	if (!verb) {
+		snprintf(out, outsz, "ERR 400 empty request\n");
+		return 400;
+	}
 	arg = strtok_r(NULL, " \t\n", &save);
 
 	if (!strcmp(verb, "ping")) {
@@ -386,7 +424,6 @@ wmipccommand(char *line, char *out, size_t outsz)
 		snprintf(out, outsz, "ERR 400 unknown request\n");
 		return 400;
 	}
-	(void)data;
 	return 0;
 }
 
@@ -669,7 +706,7 @@ wmsplit(WmPane *p, int dir)
 void
 wmclose(WmNode *n)
 {
-	WmNode *sib, *par, *gp;
+	WmNode *sib, *par, *gp, *nl;
 
 	if (!n || n->a || n->b)
 		return;
@@ -688,13 +725,17 @@ wmclose(WmNode *n)
 		curtab()->root = sib;
 		sib->parent = NULL;
 	}
-	if (curtab()->active == n)
-		curtab()->active = sib;
-	freeleaf(n);
-	if (sib->pane) {
-		stsetpane(sib->pane);
-		curtab()->active = sib;
+	/* if the active pane is being closed, move to a live leaf in the sibling
+	 * subtree before freeing it (otherwise wmpane dangles). */
+	if (wmpane == n->pane) {
+		for (nl = sib; nl->a || nl->b; nl = nl->a ? nl->a : nl->b)
+			;
+		wmpane = nl->pane;
 	}
+	if (n->pane && n->pane->cmdfd >= 0)
+		close(n->pane->cmdfd);
+	freeleaf(n);
+	curtab()->active = wmpane ? wmpane->node : sib;
 	relayout();
 }
 
