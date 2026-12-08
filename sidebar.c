@@ -17,6 +17,71 @@ static struct {
 	int rectvalid;
 } sb;
 
+static SItem *
+sb_add(char kind, int id, int action, const char *label, const char *sublabel)
+{
+	SItem *it;
+
+	if (sb.n >= sb.cap)
+		return NULL;
+	it = &sb.items[sb.n++];
+	it->kind = kind;
+	it->id = id;
+	it->action = action;
+	snprintf(it->label, sizeof(it->label), "%s", label ? label : "");
+	snprintf(it->sublabel, sizeof(it->sublabel), "%s", sublabel ? sublabel : "");
+	return it;
+}
+
+/* fill items from live wm state; called once per show */
+static void
+sbuild(void)
+{
+	WmWs *ws = wmactivewsp();
+	WmTab *tab = wmactivetabp();
+	WmPane *pane = wmactivepane();
+	WmNode *lv[64];
+	int i, n;
+	char buf[64];
+
+	sb.n = 0;
+
+	/* workspaces */
+	if (ws)
+		sb_add('w', ws->id, SB_ACT_WS,
+			ws->name ? ws->name : "workspace",
+			ws->project ? ws->project : "active");
+
+	/* projects */
+	if (ws && ws->project)
+		sb_add('p', ws->id, SB_ACT_WS, "project", ws->project);
+
+	/* tabs */
+	if (tab)
+		sb_add('t', tab->id, SB_ACT_TAB,
+			tab->name ? tab->name : "tab",
+			pane && pane->title ? pane->title : "");
+
+	/* session status */
+	if (pane) {
+		snprintf(buf, sizeof(buf), "pid %d", (int)pane->pid);
+		sb_add('u', -1, SB_ACT_NONE,
+			pane->title ? pane->title : "session", buf);
+	}
+
+	/* processes: one row per pane */
+	n = wmleaves(lv, 64);
+	for (i = 0; i < n; i++) {
+		WmPane *p = lv[i]->pane;
+		if (!p)
+			continue;
+		snprintf(buf, sizeof(buf), "pane %d%s", i,
+			p->exited ? " (exited)" : "");
+		sb_add('r', i, SB_ACT_PANE,
+			p->title ? p->title : "shell", buf);
+	}
+}
+
 void
 sb_show(void)
 {
@@ -28,7 +93,7 @@ sb_show(void)
 			return;
 		sb.cap = SB_MAXITEMS;
 	}
-	sb.n = 0;
+	sbuild();
 	sb.sel = 0;
 	sb.top = 0;
 	sb.vis = 1;
