@@ -92,6 +92,7 @@ void wmwsactivate(int id);
 void wmtabactivate(int ws, int tab);
 void wmpaneactivate(int paneid);
 void wmupdateproject(void);
+int wmprofilenow(void);
 WmNode *wmatpoint(int, int);
 int wmactiveox(void);
 int wmactiveoy(void);

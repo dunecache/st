@@ -359,61 +359,117 @@ readproc(const char *path, char *buf, size_t sz)
 }
 
 /*
- * Scan /proc for running AI harnesses (exact basename/comm match against
- * aicprocs[]) and append kind-'s' items. Returns the number added.
+ * Append a matched AI process if not already present (dedup by pid).
+ * comm-only when lite is set; otherwise also try cmdline argv[0] basename.
+ */
+static void
+tryaiproc(int pid, int lite)
+{
+	char path[64], buf[256], base[64];
+	char *slash;
+	int i;
+
+	for (i = 0; i < sb.n; i++)
+		if (sb.items[i].kind == 's' && sb.items[i].id == pid)
+			return;
+
+	snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+	if (readproc(path, buf, sizeof(buf)) <= 0)
+		return;
+	buf[strcspn(buf, "\n")] = '\0';
+	snprintf(base, sizeof(base), "%s", buf);
+
+	if (!isaiproc(base)) {
+		if (lite)
+			return;
+		snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
+		if (readproc(path, buf, sizeof(buf)) <= 0 || !buf[0])
+			return;
+		slash = strrchr(buf, '/');
+		snprintf(base, sizeof(base), "%s", slash ? slash + 1 : buf);
+		if (!isaiproc(base))
+			return;
+	}
+	if (sb.n >= sb.cap)
+		return;
+	sb_add('s', pid, SB_ACT_PANE, base, "running");
+}
+
+/* collect descendants of pid into out[] (bounded), returns count */
+static int
+descendants(int pid, int *out, int cap)
+{
+	int n = 0, i;
+	char path[64], buf[512];
+	char *tok, *save = NULL;
+
+	snprintf(path, sizeof(path), "/proc/%d/task/%d/children", pid, pid);
+	if (readproc(path, buf, sizeof(buf)) <= 0)
+		return 0;
+	for (tok = strtok_r(buf, " \n", &save); tok && n < cap;
+	     tok = strtok_r(NULL, " \n", &save)) {
+		int c = atoi(tok);
+		if (c <= 0)
+			continue;
+		out[n++] = c;
+		/* one level of recursion keeps the walk bounded */
+		i = descendants(c, out + n, cap - n);
+		n += i;
+	}
+	return n;
+}
+
+/*
+ * Scan for running AI harnesses and append kind-'s' items. All profiles show
+ * this category; Lite caps cost by walking only descendants of st's panes and
+ * matching comm only. Balanced/Performance scan all of /proc with a budget
+ * gate. Returns the number added.
  */
 int
 sb_ai_sessions(void)
 {
-	DIR *d;
-	struct dirent *de;
-	char path[64], buf[256], base[64];
-	int added = 0, mypid = (int)getpid();
+	WmNode *lv[64];
+	int added_before = sb.n, lite, np, i, kids[256], nk;
 	struct timespec t0, now;
 
-	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if (!(d = opendir("/proc")))
-		return 0;
+	lite = (wmprofilenow() == 0);
 
-	while ((de = readdir(d)) != NULL) {
-		char *slash;
-		int pid;
-
-		if (de->d_name[0] < '0' || de->d_name[0] > '9')
-			continue;
-		pid = atoi(de->d_name);
-		if (pid <= 0 || pid == mypid)
-			continue;
-
-		/* budget gate: stop scanning if we've spent too long */
-		clock_gettime(CLOCK_MONOTONIC, &now);
-		if (TIMEDIFF(now, t0) > 3)
-			break;
-
-		snprintf(path, sizeof(path), "/proc/%d/comm", pid);
-		if (readproc(path, buf, sizeof(buf)) <= 0)
-			continue;
-		buf[strcspn(buf, "\n")] = '\0';
-		snprintf(base, sizeof(base), "%s", buf);
-
-		if (!isaiproc(base)) {
-			/* fall back to argv[0] basename from cmdline */
-			snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
-			if (readproc(path, buf, sizeof(buf)) <= 0)
+	if (lite) {
+		np = wmleaves(lv, 64);
+		for (i = 0; i < np; i++) {
+			int j;
+			if (!lv[i]->pane)
 				continue;
-			if (!buf[0])
-				continue;
-			slash = strrchr(buf, '/');
-			snprintf(base, sizeof(base), "%s", slash ? slash + 1 : buf);
-			if (!isaiproc(base))
-				continue;
+			nk = descendants((int)lv[i]->pane->pid, kids, 256);
+			for (j = 0; j < nk; j++)
+				tryaiproc(kids[j], 1);
 		}
-
-		if (sb.n >= sb.cap)
-			break; /* matched items capped */
-		sb_add('s', pid, SB_ACT_PANE, base, "running");
-		added++;
+		return sb.n - added_before;
 	}
-	closedir(d);
-	return added;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	{
+		DIR *d;
+		struct dirent *de;
+		int mypid = (int)getpid();
+
+		if (!(d = opendir("/proc")))
+			return 0;
+		while ((de = readdir(d)) != NULL) {
+			int pid;
+			if (de->d_name[0] < '0' || de->d_name[0] > '9')
+				continue;
+			pid = atoi(de->d_name);
+			if (pid <= 0 || pid == mypid)
+				continue;
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			if (TIMEDIFF(now, t0) > 3)
+				break; /* budget gate */
+			tryaiproc(pid, 0);
+			if (sb.n >= sb.cap)
+				break;
+		}
+		closedir(d);
+	}
+	return sb.n - added_before;
 }

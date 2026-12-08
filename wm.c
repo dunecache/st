@@ -248,6 +248,13 @@ wmleafcount(void)
 }
 
 int
+wmprofilenow(void)
+{
+	extern int wmprofile;
+	return wmprofile;
+}
+
+int
 wmmodeget(void)
 {
 	return wmmode;
