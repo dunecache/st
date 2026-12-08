@@ -192,15 +192,6 @@ sb_setpanel(SbRect *r)
 	sb.rectvalid = 1;
 }
 
-int
-sb_panel(SbRect *r)
-{
-	if (!sb.rectvalid)
-		return 0;
-	*r = sb.rect;
-	return 1;
-}
-
 /* match a modifier mask against state, honoring ignoremod (same as x.c) */
 static int
 modmatch(unsigned int mask, unsigned int state)
@@ -346,7 +337,7 @@ sb_click(int button, int x, int y)
 		return 1;
 
 	row = sb.top + (cy - sb.rect.row0y) / (sb.rect.rowh ? sb.rect.rowh : 1);
-	if (row < 0 || row >= sb.n)
+	if (row < 0 || row >= sb.n || row >= sb.top + sb.shown)
 		return 1;
 
 	if (sb.items[row].action != SB_ACT_NONE) {

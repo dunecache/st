@@ -45,9 +45,5 @@ int  sb_click(int button, int x, int y);
 int  sb_ai_sessions(void);
 const SItem *sb_items(int *n, int *sel, int *top);
 void sb_setpanel(SbRect *r);
-int sb_panel(SbRect *r);
-
-/* implemented in x.c (pixel geometry + Xft) */
-void xsbdrawifvisible(void);
 
 #endif /* SIDEBAR_H */

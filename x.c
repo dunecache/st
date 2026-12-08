@@ -2029,7 +2029,7 @@ xsbdrawifvisible(void)
 	cols = pw / win.cw;
 	row0y = py;   /* row i renders at py + i*win.ch */
 
-	rect = (SbRect){ px, py, pw, ph, row0y, win.ch, rows };
+	rect = (SbRect){ px - borderpx, py - borderpx, pw, ph, row0y - borderpx, win.ch, rows };
 	sb_setpanel(&rect);
 
 	/* panel background + border in absolute pixels */

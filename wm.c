@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 
 #include "wm.h"
@@ -254,18 +255,43 @@ wmprofilenow(void)
 	return wmprofile;
 }
 
-/* index of the leaf pane owned by pid (or an ancestor), else -1 */
+/* index of the leaf pane whose shell is pid or an ancestor of pid, else -1 */
 int
 wmpaneofpid(int pid)
 {
 	WmNode *lv[64];
-	int n, i;
+	int n, i, cur, guard;
 
 	n = leaves(curtab()->root, lv, 64);
-	for (i = 0; i < n; i++) {
-		WmPane *p = lv[i]->pane;
-		if (p && (int)p->pid == pid)
-			return i;
+	/* walk pid's ancestor chain; match each against a pane shell */
+	for (cur = pid, guard = 0; cur > 0 && guard < 64; guard++) {
+		char path[64], buf[64];
+		int ppid = 0, fd;
+
+		for (i = 0; i < n; i++) {
+			WmPane *p = lv[i]->pane;
+			if (p && (int)p->pid == cur)
+				return i;
+		}
+		snprintf(path, sizeof(path), "/proc/%d/stat", cur);
+		if ((fd = open(path, O_RDONLY)) < 0)
+			break;
+		{
+			int r = read(fd, buf, sizeof(buf) - 1);
+			close(fd);
+			if (r <= 0)
+				break;
+			buf[r] = '\0';
+		}
+		/* ppid is the field after the ')' that closes comm */
+		{
+			char *rp = strrchr(buf, ')');
+			if (!rp || sscanf(rp + 1, " %*c %d", &ppid) != 1)
+				break;
+		}
+		if (ppid == cur)
+			break;
+		cur = ppid;
 	}
 	return -1;
 }
