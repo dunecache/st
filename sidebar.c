@@ -83,7 +83,7 @@ sbuild(void)
 
 	/* tabs */
 	if (tab)
-		sb_add('t', tab->id, SB_ACT_TAB,
+		sb_add('t', wmactivewsp() ? wmactivewsp()->ctab : 0, SB_ACT_TAB,
 			tab->name ? tab->name : "tab",
 			pane && pane->title ? pane->title : "");
 
@@ -140,6 +140,15 @@ sb_show(void)
 	}
 	sbuild();
 	sb.sel = 0;
+	{
+		/* start on the row for the active pane, if present */
+		int i, idx = wmpaneofpid((int)wmactivepane()->pid);
+		for (i = 0; i < sb.n; i++)
+			if (sb.items[i].kind == 'r' && sb.items[i].id == idx) {
+				sb.sel = i;
+				break;
+			}
+	}
 	sb.top = 0;
 	sb.vis = 1;
 	sb.rectvalid = 0;

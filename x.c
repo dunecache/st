@@ -2058,7 +2058,7 @@ xsbdrawifvisible(void)
 		if (idx == sel)
 			for (j = 0; j < cols; j++)
 				tmp[j].mode |= ATTR_REVERSE;
-		for (j = 0; j < cols && line[j]; j++)
+		for (j = 0; j < cols && j < (int)sizeof(line) - 1 && line[j]; j++)
 			tmp[j].u = (unsigned char)line[j];
 		for (j = 0; j < cols; ) {
 			int run = 1;
