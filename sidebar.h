@@ -26,15 +26,26 @@ typedef struct {
 	char sublabel[64];
 } SItem;
 
+typedef struct {
+	int px, py, pw, ph, row0y, rowh, rows;
+} SbRect;
+
+/* config (defined in config.h) */
+extern unsigned int sb_entry;
+extern unsigned long sb_entrykey;
+extern int sb_maxitems;
+extern int sb_rows;
+
 void sb_show(void);
 void sb_hide(void);
 void sb_toggle(void);
 int  sb_visible(void);
 int  sb_key(XKeyEvent *);
-int  sb_click(XButtonEvent *);
+int  sb_click(int button, int x, int y);
 int  sb_ai_sessions(void);
 const SItem *sb_items(int *n, int *sel, int *top);
-void sb_setpanel(int px, int py, int pw, int ph, int row0y, int rowh, int rows);
+void sb_setpanel(SbRect *r);
+int sb_panel(SbRect *r);
 
 /* implemented in x.c (pixel geometry + Xft) */
 void xsbdrawifvisible(void);

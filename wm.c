@@ -254,6 +254,22 @@ wmprofilenow(void)
 	return wmprofile;
 }
 
+/* index of the leaf pane owned by pid (or an ancestor), else -1 */
+int
+wmpaneofpid(int pid)
+{
+	WmNode *lv[64];
+	int n, i;
+
+	n = leaves(curtab()->root, lv, 64);
+	for (i = 0; i < n; i++) {
+		WmPane *p = lv[i]->pane;
+		if (p && (int)p->pid == pid)
+			return i;
+	}
+	return -1;
+}
+
 int
 wmmodeget(void)
 {

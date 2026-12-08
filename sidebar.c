@@ -17,11 +17,24 @@ static struct {
 	SItem *items;     /* NULL when hidden */
 	int top;          /* scroll offset */
 	int shown;        /* rows actually visible (published by x.c) */
-	int px, py, pw, ph, row0y, rowh;  /* panel rect DATA ONLY */
+	SbRect rect;      /* panel rect DATA ONLY */
 	int rectvalid;
 } sb;
 
 static int readproc(const char *path, char *buf, size_t sz);
+
+/* read /proc/<pid>/comm into buf (newline stripped); returns 1 on success */
+static int
+readcomm(int pid, char *buf, size_t sz)
+{
+	char path[64];
+
+	snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+	if (readproc(path, buf, sz) <= 0)
+		return 0;
+	buf[strcspn(buf, "\n")] = '\0';
+	return 1;
+}
 
 static SItem *
 sb_add(char kind, int id, int action, const char *label, const char *sublabel)
@@ -40,6 +53,8 @@ sb_add(char kind, int id, int action, const char *label, const char *sublabel)
 }
 
 /* fill items from live wm state; called once per show */
+static struct timespec sbfill_t0;
+
 static void
 sbuild(void)
 {
@@ -48,8 +63,9 @@ sbuild(void)
 	WmPane *pane = wmactivepane();
 	WmNode *lv[64];
 	int i, n;
-	char buf[64];
+	char buf[128];
 
+	clock_gettime(CLOCK_MONOTONIC, &sbfill_t0);
 	sb.n = 0;
 
 	/* workspaces */
@@ -59,8 +75,11 @@ sbuild(void)
 			ws->project ? ws->project : "active");
 
 	/* projects */
-	if (ws && ws->project)
-		sb_add('p', ws->id, SB_ACT_WS, "project", ws->project);
+	if (ws && ws->project) {
+		const char *base = strrchr(ws->project, '/');
+		base = base ? base + 1 : ws->project;
+		sb_add('p', ws->id, SB_ACT_WS, base, ws->project);
+	}
 
 	/* tabs */
 	if (tab)
@@ -70,12 +89,15 @@ sbuild(void)
 
 	/* session status */
 	if (pane) {
-		snprintf(buf, sizeof(buf), "pid %d", (int)pane->pid);
+		char *cwd = getcwd_by_pid(pane->pid);
+		snprintf(buf, sizeof(buf), "pid %d  panes %d  %s",
+			(int)pane->pid, wmleafcount(), cwd ? cwd : "?");
+		free(cwd);
 		sb_add('u', -1, SB_ACT_NONE,
 			pane->title ? pane->title : "session", buf);
 	}
 
-	/* processes: one row per pane, showing the foreground job */
+	/* processes + AI sessions (shared bounded scan) */
 	n = wmleaves(lv, 64);
 	for (i = 0; i < n; i++) {
 		WmPane *p = lv[i]->pane;
@@ -90,19 +112,10 @@ sbuild(void)
 			continue;
 		}
 		pgid = p->cmdfd >= 0 ? tcgetpgrp(p->cmdfd) : -1;
-		if (pgid > 0) {
-			char path[64];
-			snprintf(path, sizeof(path), "/proc/%d/comm", (int)pgid);
-			if (readproc(path, comm, sizeof(comm)) <= 0)
-				comm[0] = '\0';
-			comm[strcspn(comm, "\n")] = '\0';
-		}
+		if (pgid > 0)
+			readcomm((int)pgid, comm, sizeof(comm));
 		if (!comm[0]) {
-			/* no foreground pgrp: fall back to the shell */
-			char path[64];
-			snprintf(path, sizeof(path), "/proc/%d/comm", (int)p->pid);
-			if (readproc(path, comm, sizeof(comm)) > 0)
-				comm[strcspn(comm, "\n")] = '\0';
+			readcomm((int)p->pid, comm, sizeof(comm));
 			snprintf(buf, sizeof(buf), "pane %d shell", i);
 		} else {
 			snprintf(buf, sizeof(buf), "pane %d", i);
@@ -110,7 +123,6 @@ sbuild(void)
 		sb_add('r', i, SB_ACT_PANE, comm[0] ? comm : "shell", buf);
 	}
 
-	/* AI sessions (bounded /proc scan) */
 	sb_ai_sessions();
 }
 
@@ -120,10 +132,11 @@ sb_show(void)
 	if (sb.vis)
 		return;
 	if (!sb.cap) {
-		sb.items = calloc(SB_MAXITEMS, sizeof(SItem));
+		int cap = sb_maxitems > 0 ? sb_maxitems : SB_MAXITEMS;
+		sb.items = calloc(cap, sizeof(SItem));
 		if (!sb.items)
 			return;
-		sb.cap = SB_MAXITEMS;
+		sb.cap = cap;
 	}
 	sbuild();
 	sb.sel = 0;
@@ -172,11 +185,20 @@ sb_items(int *n, int *sel, int *top)
 }
 
 void
-sb_setpanel(int px, int py, int pw, int ph, int row0y, int rowh, int rows)
+sb_setpanel(SbRect *r)
 {
-	sb.px = px; sb.py = py; sb.pw = pw; sb.ph = ph;
-	sb.row0y = row0y; sb.rowh = rowh; sb.shown = rows;
+	sb.rect = *r;
+	sb.shown = r->rows;
 	sb.rectvalid = 1;
+}
+
+int
+sb_panel(SbRect *r)
+{
+	if (!sb.rectvalid)
+		return 0;
+	*r = sb.rect;
+	return 1;
 }
 
 /* match a modifier mask against state, honoring ignoremod (same as x.c) */
@@ -193,6 +215,7 @@ static void
 sb_activate(void)
 {
 	SItem *it;
+	int idx;
 
 	if (sb.sel < 0 || sb.sel >= sb.n)
 		return;
@@ -206,7 +229,14 @@ sb_activate(void)
 			wmtabactivate(wmactivewsp()->id, it->id);
 		break;
 	case SB_ACT_PANE:
-		wmpaneactivate(it->id);
+		/* 'r' rows store a pane index; 's' rows store a pid */
+		if (it->kind == 's') {
+			idx = wmpaneofpid(it->id);
+			if (idx >= 0)
+				wmpaneactivate(idx);
+		} else {
+			wmpaneactivate(it->id);
+		}
 		break;
 	default:
 		break;
@@ -229,21 +259,22 @@ sbmove(int d)
 	sb.sel = i;
 	/* scroll into view */
 	if (sb.shown > 0) {
+		int max = sb.n - sb.shown;
+		if (max < 0) max = 0;
 		if (sb.sel < sb.top)
 			sb.top = sb.sel;
 		else if (sb.sel >= sb.top + sb.shown)
 			sb.top = sb.sel - sb.shown + 1;
-		if (sb.top < 0)
-			sb.top = 0;
+		if (sb.top < 0) sb.top = 0;
+		if (sb.top > max) sb.top = max;
 	}
+	redraw();
 }
 
 int
 sb_key(XKeyEvent *e)
 {
 	KeySym ksym;
-	extern unsigned int sb_entry;
-	extern unsigned long sb_entrykey;
 
 	ksym = XLookupKeysym(e, (e->state & ShiftMask) ? 1 : 0);
 
@@ -256,67 +287,65 @@ sb_key(XKeyEvent *e)
 		return 0;
 	}
 
-	/* visible: own navigation keys, pass everything else to the shell */
+	/* visible: this is an explicit interaction mode; consume every key so
+	 * nothing leaks to the shell/TUI. Navigation is acted on, the rest
+	 * ignored. */
 	if (wmmodeget() != WM_OFF)
 		return 0;
 	switch (ksym) {
 	case XK_Escape:
 		sb_hide();
-		return 1;
+		break;
 	case XK_Return:
 		sb_activate();
 		sb_hide();
-		return 1;
+		break;
 	case XK_Tab:
 	case XK_Down:
-		sbmove(1);
-		return 1;
-	case XK_ISO_Left_Tab:
-	case XK_Up:
-		sbmove(-1);
-		return 1;
 	case 'j':
 		sbmove(1);
-		return 1;
+		break;
+	case XK_ISO_Left_Tab:
+	case XK_Up:
 	case 'k':
 		sbmove(-1);
-		return 1;
+		break;
 	}
-	return 0;
+	return 1;
 }
 
 int
-sb_click(XButtonEvent *e)
+sb_click(int button, int x, int y)
 {
-	int cx, cy, row;
+	int cx, cy, row, max;
 
 	if (!sb.vis)
 		return 0;
 
-	if (e->button == Button4) {
-		if (sb.top > 0)
-			sb.top--;
+	max = sb.n - sb.shown;
+	if (max < 0) max = 0;
+	if (button == Button4) {
+		if (sb.top > 0) { sb.top--; redraw(); }
 		return 1;
 	}
-	if (e->button == Button5) {
-		if (sb.top < sb.n - 1)
-			sb.top++;
+	if (button == Button5) {
+		if (sb.top < max) { sb.top++; redraw(); }
 		return 1;
 	}
 
-	cx = e->x;
-	cy = e->y;
+	cx = x;
+	cy = y;
 	if (!sb.rectvalid ||
-	    cx < sb.px || cx >= sb.px + sb.pw ||
-	    cy < sb.py || cy >= sb.py + sb.ph) {
+	    cx < sb.rect.px || cx >= sb.rect.px + sb.rect.pw ||
+	    cy < sb.rect.py || cy >= sb.rect.py + sb.rect.ph) {
 		sb_hide();
 		return 1;
 	}
 
-	if (cy < sb.row0y)
+	if (cy < sb.rect.row0y)
 		return 1;
 
-	row = sb.top + (cy - sb.row0y) / (sb.rowh ? sb.rowh : 1);
+	row = sb.top + (cy - sb.rect.row0y) / (sb.rect.rowh ? sb.rect.rowh : 1);
 	if (row < 0 || row >= sb.n)
 		return 1;
 
@@ -373,11 +402,8 @@ tryaiproc(int pid, int lite)
 		if (sb.items[i].kind == 's' && sb.items[i].id == pid)
 			return;
 
-	snprintf(path, sizeof(path), "/proc/%d/comm", pid);
-	if (readproc(path, buf, sizeof(buf)) <= 0)
+	if (!readcomm(pid, base, sizeof(base)))
 		return;
-	buf[strcspn(buf, "\n")] = '\0';
-	snprintf(base, sizeof(base), "%s", buf);
 
 	if (!isaiproc(base)) {
 		if (lite)
@@ -430,7 +456,7 @@ sb_ai_sessions(void)
 {
 	WmNode *lv[64];
 	int added_before = sb.n, lite, np, i, kids[256], nk;
-	struct timespec t0, now;
+	struct timespec now;
 
 	lite = (wmprofilenow() == 0);
 
@@ -447,7 +473,7 @@ sb_ai_sessions(void)
 		return sb.n - added_before;
 	}
 
-	clock_gettime(CLOCK_MONOTONIC, &t0);
+	clock_gettime(CLOCK_MONOTONIC, &now);
 	{
 		DIR *d;
 		struct dirent *de;
@@ -463,8 +489,8 @@ sb_ai_sessions(void)
 			if (pid <= 0 || pid == mypid)
 				continue;
 			clock_gettime(CLOCK_MONOTONIC, &now);
-			if (TIMEDIFF(now, t0) > 3)
-				break; /* budget gate */
+			if (TIMEDIFF(now, sbfill_t0) > 3)
+				break; /* budget gate measured from fill start */
 			tryaiproc(pid, 0);
 			if (sb.n >= sb.cap)
 				break;
