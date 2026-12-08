@@ -37,12 +37,12 @@ st: $(OBJ)
 	$(CC) -o $@ $(OBJ) $(STLDFLAGS)
 
 test: st
-	sh tests/vt-smoke.sh
-	sh tests/wm-smoke.sh
-	sh tests/sidebar-smoke.sh
+	bash tests/vt-smoke.sh
+	bash tests/wm-smoke.sh
+	bash tests/sidebar-smoke.sh
 
 perf: st
-	sh tests/perf.sh
+	bash tests/perf.sh
 
 clean:
 	rm -f st $(OBJ) st-$(VERSION).tar.gz *.o *.orig *.rej

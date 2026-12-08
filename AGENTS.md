@@ -22,7 +22,8 @@ utils.h         # Dynamic-array helper (UTF-8 buffers) used by normal mode
 arg.h           # Minimal suckless command-line argument parsing macros
 config.def.h    # Default runtime config: font, shell, colors, keybindings, latency (copy to config.h)
 config.mk       # Build settings: paths, X11/lib flags, compiler
-Makefile        # Builds st from st.c x.c boxdraw.c hb.c; installs binaries + man page
+Makefile        # Builds st and runs tests; installs binaries + man page
+tests/          # Automated harnesses: vt-smoke, wm-smoke, sidebar-smoke, perf, asan-smoke
 default.nix     # Nix package derivation
 flake.nix / flake.lock  # Nix flake for reproducible builds
 st.desktop      # Freedesktop application menu entry
@@ -58,7 +59,9 @@ sudo make uninstall
 make clean
 ```
 
-The Makefile compiles four translation units: `st.c`, `x.c`, `boxdraw.c`, `hb.c`. It links against X11, Xft, fontconfig, freetype2, harfbuzz, glib-2.0, gd, and libutil. See `config.mk` for exact flags.
+The Makefile compiles all sources in `SRC` (`st.c`, `x.c`, `boxdraw.c`, `hb.c`, `wm.c`, `session.c`, `ipc.c`, `palette.c`, `sidebar.c`). It links against X11, Xft, fontconfig, freetype2, harfbuzz, glib-2.0, sqlite, gd, and libutil. See `config.mk` for exact flags.
+
+Scrollback capacity is `HISTSIZE` (default 2000, defined in `st.h`). Override it at build time, for example `make CPPFLAGS=-DHISTSIZE=5000`; `config.mk` has a commented example.
 
 Build output binary is `st` (installed to `$(PREFIX)/bin`, default `/usr/local/bin`). Helpers `st-copyout` and `st-urlhandler` are installed alongside.
 
@@ -78,7 +81,16 @@ See `st.1` and `xresources` for the full option list and example color scheme.
 
 ## Testing / verification
 
-There is no automated test suite. Verify manually:
+Automated harnesses live in `tests/` and run under `bash` (they use `read -t`/`-d`, `seq`, `date +%s%N`, so they are not POSIX `sh`). `Xvfb` must be available.
+
+```sh
+make test    # vt-smoke + wm-smoke + sidebar-smoke under a private Xvfb
+make perf    # startup latency, idle CPU, and VmRSS budgets (env-overridable)
+```
+
+`tests/perf.sh` accepts `N`, `IDLE_SECONDS`, `MAX_STARTUP_MS`, `MAX_IDLE_CPU`, and `MAX_RSS_MB`. Both targets print per-check PASS/FAIL and exit nonzero on failure. `tests/asan-smoke.sh` builds/runs an AddressSanitizer variant.
+
+Manual checks that complement the harnesses:
 
 1. Build succeeds with `make` and produces no warnings beyond the usual.
 2. Launch `st` and confirm a shell appears, fonts render, and copy/paste works.
