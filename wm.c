@@ -7,6 +7,7 @@
 
 #include "wm.h"
 #include "palette.h"
+#include "sidebar.h"
 
 static WmWs *defaultws;
 static WmPane *wmpane;   /* active pane */
@@ -441,30 +442,83 @@ wmipccommand(char *line, char *out, size_t outsz)
 			"ws\t%d\ntab\t%d\n.\n", (int)getpid(), 1, defaultws->id,
 			defaultws->ntab, defaultws->ctab);
 	} else if (!strcmp(verb, "ws") && arg) {
-		if (!strcmp(arg, "list"))
+		if (!strcmp(arg, "list")) {
 			snprintf(out, outsz, "OK\n%d\t%s\tactive\n.\n",
 				defaultws->id, defaultws->name);
-		else
+		} else if (!strcmp(arg, "switch")) {
+			char *id = strtok_r(NULL, " \t\n", &save);
+			int n = id ? atoi(id) : -1;
+			if (n != defaultws->id) {
+				snprintf(out, outsz, "ERR 400 bad argument\n");
+				return 400;
+			}
+			wmwsactivate(n);
+			snprintf(out, outsz, "OK\n.\n");
+		} else
 			snprintf(out, outsz, "OK\n.\n");
 	} else if (!strcmp(verb, "tab") && arg) {
-		if (!strcmp(arg, "list"))
+		if (!strcmp(arg, "list")) {
 			snprintf(out, outsz, "OK\n%d\t%s\n.\n",
 				curtab()->id, curtab()->name ? curtab()->name : "tab");
-		else if (!strcmp(arg, "rename") && save) {
+		} else if (!strcmp(arg, "rename") && save) {
 			char *nm = strtok_r(NULL, "\n", &save);
 			if (nm) {
 				free(curtab()->name);
 				curtab()->name = xstrdup(nm);
 			}
 			snprintf(out, outsz, "OK\n.\n");
+		} else if (!strcmp(arg, "new")) {
+			snprintf(out, outsz, "ERR 501 unsupported\n");
+			return 501;
+		} else if (!strcmp(arg, "switch")) {
+			char *id = strtok_r(NULL, " \t\n", &save);
+			int n = id ? atoi(id) : -1;
+			if (n < 0 || n >= defaultws->ntab) {
+				snprintf(out, outsz, "ERR 400 bad argument\n");
+				return 400;
+			}
+			wmtabactivate(defaultws->id, n);
+			snprintf(out, outsz, "OK\n.\n");
 		} else
 			snprintf(out, outsz, "OK\n.\n");
 	} else if (!strcmp(verb, "pane") && arg) {
-		if (!strcmp(arg, "split"))
-			wmsplit(wmpane, 'h');
-		else if (!strcmp(arg, "equalize"))
+		if (!strcmp(arg, "split")) {
+			char *dir = strtok_r(NULL, " \t\n", &save);
+			if (!dir || !strcmp(dir, "h"))
+				wmsplit(wmpane, 'h');
+			else if (!strcmp(dir, "v"))
+				wmsplit(wmpane, 'v');
+			else {
+				snprintf(out, outsz, "ERR 400 bad argument\n");
+				return 400;
+			}
+			snprintf(out, outsz, "OK\n.\n");
+		} else if (!strcmp(arg, "close")) {
+			if (wmpane->node->parent)
+				wmclose(wmpane->node);
+			snprintf(out, outsz, "OK\n.\n");
+		} else if (!strcmp(arg, "ratio")) {
+			char *d = strtok_r(NULL, " \t\n", &save);
+			if (!d) {
+				snprintf(out, outsz, "ERR 400 bad argument\n");
+				return 400;
+			}
+			wmratio(wmpane->node, atof(d));
+			snprintf(out, outsz, "OK\n.\n");
+		} else if (!strcmp(arg, "equalize")) {
 			wmequalize(curtab());
-		snprintf(out, outsz, "OK\n.\n");
+			snprintf(out, outsz, "OK\n.\n");
+		} else if (!strcmp(arg, "focus")) {
+			char *id = strtok_r(NULL, " \t\n", &save);
+			int n = id ? atoi(id) : -1;
+			if (n < 0 || n >= wmleafcount()) {
+				snprintf(out, outsz, "ERR 400 bad argument\n");
+				return 400;
+			}
+			wmpaneactivate(n);
+			snprintf(out, outsz, "OK\n.\n");
+		} else
+			snprintf(out, outsz, "OK\n.\n");
 	} else if (!strcmp(verb, "session") && arg) {
 		if (!strcmp(arg, "save")) {
 			char *nm = strtok_r(NULL, " \t\n", &save);
@@ -479,6 +533,19 @@ wmipccommand(char *line, char *out, size_t outsz)
 			wmmode = WM_MENU;
 		else if (!strcmp(arg, "exit"))
 			wmmode = WM_OFF;
+		else if (!strcmp(arg, "sidebar")) {
+			char *sub = strtok_r(NULL, " \t\n", &save);
+			if (sub && !strcmp(sub, "show"))
+				sb_show();
+			else if (sub && !strcmp(sub, "hide"))
+				sb_hide();
+			else if (sub && !strcmp(sub, "toggle"))
+				sb_toggle();
+			else {
+				snprintf(out, outsz, "ERR 400 bad argument\n");
+				return 400;
+			}
+		}
 		snprintf(out, outsz, "OK\n.\n");
 	} else if (!strcmp(verb, "palette") && arg) {
 		if (!strcmp(arg, "show"))
@@ -848,6 +915,35 @@ wmequalize(WmTab *t)
 		return;
 	equalize(t->root);
 	relayout();
+}
+
+void
+wmwsactivate(int id)
+{
+	if (id != defaultws->id)
+		return;
+	wmactivate(defaultws->tabs[defaultws->ctab]->active->pane);
+}
+
+void
+wmtabactivate(int ws, int tab)
+{
+	if (ws != defaultws->id || tab < 0 || tab >= defaultws->ntab)
+		return;
+	defaultws->ctab = tab;
+	wmactivate(defaultws->tabs[tab]->active->pane);
+}
+
+void
+wmpaneactivate(int paneid)
+{
+	WmNode *lv[64];
+	int n;
+
+	n = leaves(curtab()->root, lv, 64);
+	if (paneid < 0 || paneid >= n)
+		return;
+	wmactivate(lv[paneid]->pane);
 }
 
 void

@@ -188,12 +188,29 @@ modmatch(unsigned int mask, unsigned int state)
 	return mask == (state & ~xignoremod());
 }
 
-/* dispatch the selected item (extended in task 7) */
+/* dispatch the selected item */
 static void
 sb_activate(void)
 {
+	SItem *it;
+
 	if (sb.sel < 0 || sb.sel >= sb.n)
 		return;
+	it = &sb.items[sb.sel];
+	switch (it->action) {
+	case SB_ACT_WS:
+		wmwsactivate(it->id);
+		break;
+	case SB_ACT_TAB:
+		if (wmactivewsp())
+			wmtabactivate(wmactivewsp()->id, it->id);
+		break;
+	case SB_ACT_PANE:
+		wmpaneactivate(it->id);
+		break;
+	default:
+		break;
+	}
 }
 
 /* move selection to the next actionable item in direction d */
@@ -268,8 +285,48 @@ sb_key(XKeyEvent *e)
 	return 0;
 }
 
-/* placeholder implementations completed in later tasks */
-int sb_click(XButtonEvent *e) { (void)e; return 0; }
+int
+sb_click(XButtonEvent *e)
+{
+	int cx, cy, row;
+
+	if (!sb.vis)
+		return 0;
+
+	if (e->button == Button4) {
+		if (sb.top > 0)
+			sb.top--;
+		return 1;
+	}
+	if (e->button == Button5) {
+		if (sb.top < sb.n - 1)
+			sb.top++;
+		return 1;
+	}
+
+	cx = e->x;
+	cy = e->y;
+	if (!sb.rectvalid ||
+	    cx < sb.px || cx >= sb.px + sb.pw ||
+	    cy < sb.py || cy >= sb.py + sb.ph) {
+		sb_hide();
+		return 1;
+	}
+
+	if (cy < sb.row0y)
+		return 1;
+
+	row = sb.top + (cy - sb.row0y) / (sb.rowh ? sb.rowh : 1);
+	if (row < 0 || row >= sb.n)
+		return 1;
+
+	if (sb.items[row].action != SB_ACT_NONE) {
+		sb.sel = row;
+		sb_activate();
+	}
+	sb_hide();
+	return 1;
+}
 
 /* basename match of an AI process name against aicprocs[] */
 static int

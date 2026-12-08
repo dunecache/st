@@ -476,6 +476,11 @@ bpress(XEvent *e)
 	int snap;
 	WmNode *hit;
 
+	if (sb_visible()) {
+		sb_click(&e->xbutton);
+		return;
+	}
+
 	if (pavisible()) {
 		pa_click(&e->xbutton);
 		return;
@@ -723,6 +728,9 @@ xsetsel(char *str)
 void
 brelease(XEvent *e)
 {
+	if (sb_visible())
+		return;
+
 	if (IS_SET(MODE_MOUSE) && !(e->xbutton.state & forceselmod)) {
 		mousereport(e);
 		return;
@@ -736,6 +744,9 @@ brelease(XEvent *e)
 void
 bmotion(XEvent *e)
 {
+	if (sb_visible())
+		return;
+
 	if (IS_SET(MODE_MOUSE) && !(e->xbutton.state & forceselmod)) {
 		mousereport(e);
 		return;
