@@ -285,6 +285,19 @@ char *aicharnesses[][2] = {
 };
 int aicharnesscount = 2;
 
+/*
+ * [sidebar] contextual navigation overlay. No default binding (0/0); users
+ * configure a key or use IPC (`wm sidebar toggle`). Example: Ctrl+Shift+B ->
+ * ControlMask|ShiftMask + XK_B.
+ */
+unsigned int sb_entry = 0;
+unsigned long sb_entrykey = 0;
+int sb_maxitems = 128;
+int sb_rows = 16;
+
+/* processes recognised as AI harnesses for session detection */
+char *aicprocs[] = { "claude", "opencode", "codex", "aider", "cursor" };
+
 MouseKey mkeys[] = {
   /* button               mask            function        argument */
   { Button4,              XK_NO_MOD,      kscrollup,      {.i =  mousescrollincrement} },

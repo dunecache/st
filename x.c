@@ -21,6 +21,7 @@ static char *argv0;
 #include "st.h"
 #include "wm.h"
 #include "palette.h"
+#include "sidebar.h"
 #include "ipc.h"
 #include "win.h"
 #include "hb.h"
@@ -2244,8 +2245,10 @@ kpress(XEvent *ev)
 		return;
 
 	len = XmbLookupString(xw.xic, e, buf, sizeof buf, &ksym, &status);
-	/* 0. overlays: command palette, then workspace manager */
+	/* 0. overlays: command palette, contextual sidebar, workspace manager */
 	if (pa_key(e, ksym, buf, len))
+		return;
+	if (sb_key(e))
 		return;
 	if (wmkey(e, ksym, buf, len))
 		return;
