@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 
 #include "wm.h"
+#include "palette.h"
 
 static WmWs *defaultws;
 static WmPane *wmpane;   /* active pane */
@@ -478,6 +479,21 @@ wmipccommand(char *line, char *out, size_t outsz)
 			wmmode = WM_MENU;
 		else if (!strcmp(arg, "exit"))
 			wmmode = WM_OFF;
+		snprintf(out, outsz, "OK\n.\n");
+	} else if (!strcmp(verb, "palette") && arg) {
+		if (!strcmp(arg, "show"))
+			pa_show();
+		else if (!strcmp(arg, "hide"))
+			pa_hide();
+		else if (!strcmp(arg, "toggle"))
+			pa_toggle();
+		else if (!strcmp(arg, "exec")) {
+			char *id = strtok_r(NULL, " \t\n", &save);
+			if (!id || pa_exec(id) < 0) {
+				snprintf(out, outsz, "ERR 404 not found\n");
+				return 404;
+			}
+		}
 		snprintf(out, outsz, "OK\n.\n");
 	} else {
 		snprintf(out, outsz, "ERR 400 unknown request\n");

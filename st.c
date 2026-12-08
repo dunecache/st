@@ -2935,6 +2935,7 @@ draw(void)
 	stsetpane(active);
 	if (wmmodeget())
 		xdrawoverlay();
+	xpadrawifvisible();
 	xfinishdraw();
 
 	struct timespec now;

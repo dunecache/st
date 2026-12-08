@@ -270,6 +270,21 @@ int wmprofile = 1;   /* [wm] profile */
 int panegap = 1;     /* [wm] panegap */
 float wm_ratio = 0.5f;
 
+/*
+ * [palette] command palette. No default binding (0/0) to avoid mandatory
+ * shortcuts; example: Ctrl+Shift+P -> ControlMask|ShiftMask + XK_P.
+ */
+unsigned int pa_entry = 0;
+unsigned long pa_entrykey = 0;
+int pa_rows = 16;
+
+/* AI harnesses launched from the palette: { display name, command } */
+char *aicharnesses[][2] = {
+	{ "opencode", "opencode" },
+	{ "claude",   "claude" },
+};
+int aicharnesscount = 2;
+
 MouseKey mkeys[] = {
   /* button               mask            function        argument */
   { Button4,              XK_NO_MOD,      kscrollup,      {.i =  mousescrollincrement} },

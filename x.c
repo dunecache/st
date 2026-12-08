@@ -20,6 +20,7 @@ static char *argv0;
 #include "arg.h"
 #include "st.h"
 #include "wm.h"
+#include "palette.h"
 #include "ipc.h"
 #include "win.h"
 #include "hb.h"
@@ -473,6 +474,11 @@ bpress(XEvent *e)
 	MouseKey *mk;
 	int snap;
 	WmNode *hit;
+
+	if (pavisible()) {
+		pa_click(&e->xbutton);
+		return;
+	}
 
 	if ((hit = wmatpoint(e->xbutton.x - borderpx,
 			e->xbutton.y - borderpx)) != NULL &&
@@ -1911,6 +1917,72 @@ xdrawoverlay(void)
 }
 
 void
+xpadrawifvisible(void)
+{
+	int nm, sel, top, i, j, rows, cols, pw, ph, px, py, maxw, row0y;
+	const PAItem *it;
+	char line[256];
+	Line tmp;
+
+	if (!pavisible())
+		return;
+	pa_view(&nm, &sel, &top);
+
+	maxw = 40;
+	for (i = 0; i < nm && i < 16; i++) {
+		it = pa_match(i);
+		if (it && (int)strlen(it->label) + 2 > maxw)
+			maxw = strlen(it->label) + 2;
+	}
+	pw = (maxw + 4) * win.cw;
+	rows = (win.h - 2 * win.ch) / win.ch - 1;
+	if (rows < 1) rows = 1;
+	if (nm > 0 && rows > nm) rows = nm;
+	ph = (rows + 2) * win.ch;
+	if (pw > win.w) pw = win.w;
+	if (ph > win.h) ph = win.h;
+	px = (win.w - pw) / 2;
+	py = (win.h - ph) / 2;
+	cols = pw / win.cw;
+	row0y = py + win.ch;
+
+	pa_setpanel(px, py, pw, ph, row0y, win.ch, rows);
+
+	XftDrawRect(xw.draw, &dc.col[defaultbg], px, py, pw, ph);
+	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py, pw, 1);
+	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py+ph-1, pw, 1);
+
+	tmp = xmalloc(cols * sizeof(Glyph));
+	for (i = -1; i < rows; i++) {
+		for (j = 0; j < cols; j++)
+			tmp[j] = (Glyph){ .u = ' ', .mode = 0,
+				.fg = defaultfg, .bg = defaultbg };
+		if (i == -1) {
+			snprintf(line, sizeof(line), "> %s", pa_query());
+		} else {
+			if (top + i >= nm)
+				break;
+			it = pa_match(top + i);
+			snprintf(line, sizeof(line), "  %s", it ? it->label : "");
+			if (top + i == sel)
+				for (j = 0; j < cols; j++)
+					tmp[j].mode |= ATTR_REVERSE;
+		}
+		for (j = 0; j < cols && line[j]; j++)
+			tmp[j].u = (unsigned char)line[j];
+		for (j = 0; j < cols; ) {
+			int run = 1;
+			while (j + run < cols && tmp[j+run].mode == tmp[j].mode)
+				run++;
+			xdrawline(tmp, j, 1 + i, j + run);
+			j += run;
+		}
+	}
+	free(tmp);
+	XftDrawSetClip(xw.draw, None);
+}
+
+void
 xdrawline(Line line, int x1, int y1, int x2)
 {
 	int i, x, ox, numspecs, numspecs_cached;
@@ -2114,6 +2186,12 @@ match(uint mask, uint state)
 	return mask == XK_ANY_MOD || mask == (state & ~ignoremod);
 }
 
+uint
+xignoremod(void)
+{
+	return ignoremod;
+}
+
 char*
 kmap(KeySym k, uint state)
 {
@@ -2166,7 +2244,9 @@ kpress(XEvent *ev)
 		return;
 
 	len = XmbLookupString(xw.xic, e, buf, sizeof buf, &ksym, &status);
-	/* 0. workspace manager mode */
+	/* 0. overlays: command palette, then workspace manager */
+	if (pa_key(e, ksym, buf, len))
+		return;
 	if (wmkey(e, ksym, buf, len))
 		return;
 	/* 1. shortcuts */
