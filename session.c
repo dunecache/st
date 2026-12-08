@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <limits.h>
 
 #include "session.h"
 
@@ -135,9 +136,9 @@ session_save(const char *name, const SessionRow *rows, int n)
 		if (r->parent >= 0) sqlite3_bind_int(pid, 2, r->parent);
 		else sqlite3_bind_null(pid, 2);
 		sqlite3_bind_int(pid, 3, r->slot);
-		sqlite3_bind_text(pid, 4, r->split ? "h" : "leaf", -1, SQLITE_STATIC);
-		if (r->split) sqlite3_bind_text(pid, 4,
-			r->split == 'v' ? "v" : "h", -1, SQLITE_STATIC);
+		sqlite3_bind_text(pid, 4,
+			r->split == 'v' ? "v" : r->split ? "h" : "leaf",
+			-1, SQLITE_STATIC);
 		sqlite3_bind_double(pid, 5, r->ratio);
 		sqlite3_bind_int(pid, 6, r->leaf);
 		if (r->cwd) sqlite3_bind_text(pid, 7, r->cwd, -1, SQLITE_STATIC);
@@ -211,18 +212,41 @@ session_restore(const char *name, SessionRow **rows, int *n)
 int
 session_list(void)
 {
+	return session_listbuf(NULL, 0);
+}
+
+/* append "name\n" for each session, newest first, into buf (bounded and always
+ * NUL-terminated); returns the number of bytes the full listing needs, or -1
+ * on error */
+int
+session_listbuf(char *buf, size_t sz)
+{
 	sqlite3_stmt *q;
+	size_t used = 0;
 	int rc;
 
 	if (!db)
 		return -1;
+	if (buf && sz)
+		buf[0] = '\0';
 	if (sqlite3_prepare_v2(db, "SELECT name,last_active FROM sessions ORDER BY last_active DESC;",
 			-1, &q, NULL) != SQLITE_OK)
 		return -1;
-	while ((rc = sqlite3_step(q)) == SQLITE_ROW)
-		printf("%s\n", sqlite3_column_text(q, 0));
+	while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+		const char *nm = (const char *)sqlite3_column_text(q, 0);
+		size_t w;
+		if (!nm)
+			continue;
+		w = strlen(nm) + 1;   /* name plus newline */
+		if (buf && sz && used + w < sz) {
+			memcpy(buf + used, nm, w - 1);
+			buf[used + w - 1] = '\n';
+			buf[used + w] = '\0';
+		}
+		used += w;
+	}
 	sqlite3_finalize(q);
-	return 0;
+	return used > INT_MAX ? INT_MAX : (int)used;
 }
 
 #else /* !USE_SQLITE */
@@ -233,5 +257,6 @@ void session_close(void) {}
 int  session_save(const char *n, const SessionRow *r, int c) { (void)n;(void)r;(void)c; return -1; }
 int  session_restore(const char *n, SessionRow **r, int *c) { (void)n;(void)r;(void)c; return -1; }
 int  session_list(void) { return 0; }
+int  session_listbuf(char *buf, size_t sz) { if (buf && sz) buf[0] = '\0'; return 0; }
 
 #endif

@@ -9,10 +9,11 @@
 #include "wm.h"
 #include "palette.h"
 #include "sidebar.h"
+#include "win.h"
 
 static WmWs *defaultws;
 static WmPane *wmpane;   /* active pane */
-static int panegap = 1;
+extern int panegap;     /* [wm] panegap from config.h */
 static int wmmode = WM_OFF;
 static int wmsel;        /* overlay selection */
 static char wmbuf[128];  /* rename buffer */
@@ -20,6 +21,9 @@ static int wmbuflen;
 static int wmwidth, wmheight;
 static int wmcellw = 1, wmcellh = 1;
 static int wmnextid = 1;
+
+static void spawnpane(WmPane *p, const char *cwd);
+static void wmsettitle(void);
 
 static WmTab *
 curtab(void)
@@ -125,6 +129,32 @@ wmupdateproject(void)
 	}
 }
 
+/* append a fresh tab to the active workspace and make it current */
+static WmTab *
+wmnewtab(void)
+{
+	WmTab *t, **grown;
+
+	if (!(t = calloc(1, sizeof(*t))))
+		return NULL;
+	t->id = wmnextid++;
+	t->name = xstrdup("tab");
+	t->root = newnode(newpane());
+	t->active = t->root;
+	grown = realloc(defaultws->tabs, (defaultws->ntab + 1) * sizeof(WmTab *));
+	if (!grown) {
+		free(t->root->pane);
+		free(t->root);
+		free(t->name);
+		free(t);
+		return NULL;
+	}
+	defaultws->tabs = grown;
+	defaultws->tabs[defaultws->ntab] = t;
+	defaultws->ctab = defaultws->ntab++;
+	return t;
+}
+
 void
 wminit(void)
 {
@@ -138,14 +168,8 @@ wminit(void)
 	defaultws->tabs = calloc(1, sizeof(WmTab *));
 	if (!defaultws->tabs)
 		die("wm: out of memory\n");
-	if (!(t = calloc(1, sizeof(*t))))
+	if (!(t = wmnewtab()))
 		die("wm: out of memory\n");
-	t->id = wmnextid++;
-	t->root = newnode(newpane());
-	t->active = t->root;
-	defaultws->tabs[0] = t;
-	defaultws->ntab = 1;
-	defaultws->ctab = 0;
 
 	wmpane = t->root->pane;
 	stsetpane(t->root->pane);
@@ -189,6 +213,19 @@ wmfdset(fd_set *rfd, int *maxfd, WmPane *active)
 		FD_SET(fd, rfd);
 		if (fd > *maxfd)
 			*maxfd = fd;
+	}
+	/* collect dead panes first, then close: wmclose() restructures the tree
+	 * and relayouts, so mutating while walking the lv[] snapshot is unsafe */
+	{
+		WmNode *dead[64];
+		int nd = 0;
+		for (i = 0; i < n && nd < 64; i++) {
+			WmPane *p = lv[i]->pane;
+			if (p->exited && p->cmdfd < 0 && p != active && p->node->parent)
+				dead[nd++] = p->node;
+		}
+		for (i = 0; i < nd; i++)
+			wmclose(dead[i]);
 	}
 }
 
@@ -425,6 +462,27 @@ wmrebuild(const SessionRow *rows, int n)
 	return 0;
 }
 
+/* refresh each live pane's cached cwd from /proc before snapshotting */
+static void
+wmrefreshcwd(void)
+{
+	WmNode *lv[64];
+	int n, i;
+
+	n = leaves(curtab()->root, lv, 64);
+	for (i = 0; i < n; i++) {
+		WmPane *p = lv[i]->pane;
+		char *cwd;
+
+		if (!p || p->pid <= 0)
+			continue;
+		if (!(cwd = getcwd_by_pid(p->pid)))
+			continue;
+		free(p->cwd);
+		p->cwd = cwd;
+	}
+}
+
 void
 wmsave(const char *name)
 {
@@ -433,6 +491,7 @@ wmsave(const char *name)
 
 	if (!session_available())
 		return;
+	wmrefreshcwd();
 	if (wmflatten(&rows, &n) < 0)
 		return;
 	session_save(name, rows, n);
@@ -513,18 +572,27 @@ wmipccommand(char *line, char *out, size_t outsz)
 			snprintf(out, outsz, "OK\n.\n");
 	} else if (!strcmp(verb, "tab") && arg) {
 		if (!strcmp(arg, "list")) {
-			snprintf(out, outsz, "OK\n%d\t%s\n.\n",
-				curtab()->id, curtab()->name ? curtab()->name : "tab");
+			int i;
+			snprintf(out, outsz, "OK\n");
+			for (i = 0; i < defaultws->ntab; i++)
+				snprintf(out + strlen(out), outsz - strlen(out),
+					"%d\t%s%s\n", defaultws->tabs[i]->id,
+					defaultws->tabs[i]->name ? defaultws->tabs[i]->name : "tab",
+					i == defaultws->ctab ? "\tactive" : "");
+			snprintf(out + strlen(out), outsz - strlen(out), ".\n");
 		} else if (!strcmp(arg, "rename") && save) {
 			char *nm = strtok_r(NULL, "\n", &save);
-			if (nm) {
-				free(curtab()->name);
-				curtab()->name = xstrdup(nm);
-			}
+			if (nm)
+				wmtabrename(curtab()->id, nm);
 			snprintf(out, outsz, "OK\n.\n");
 		} else if (!strcmp(arg, "new")) {
-			snprintf(out, outsz, "ERR 501 unsupported\n");
-			return 501;
+			WmTab *t;
+			if (!(t = wmnewtab())) {
+				snprintf(out, outsz, "ERR 500 out of memory\n");
+				return 500;
+			}
+			spawnpane(t->active->pane, NULL);
+			snprintf(out, outsz, "OK\n.\n");
 		} else if (!strcmp(arg, "switch")) {
 			char *id = strtok_r(NULL, " \t\n", &save);
 			int n = id ? atoi(id) : -1;
@@ -580,7 +648,11 @@ wmipccommand(char *line, char *out, size_t outsz)
 			wmsave(nm ? nm : "default");
 			snprintf(out, outsz, "OK\n.\n");
 		} else if (!strcmp(arg, "list")) {
-			snprintf(out, outsz, "OK\n.\n");
+			char buf[1024];
+			if (session_listbuf(buf, sizeof(buf)) >= 0)
+				snprintf(out, outsz, "OK\n%s.\n", buf);
+			else
+				snprintf(out, outsz, "OK\n.\n");
 		} else
 			snprintf(out, outsz, "OK\n.\n");
 	} else if (!strcmp(verb, "wm") && arg) {
@@ -668,6 +740,8 @@ wmoverlaylines(char **lines, int *nsel, int *n)
 		snprintf(rows[i], 96, "%s pane %d", t->name ? t->name : "tab", i);
 		lines[i] = rows[i];
 	}
+	if (k > 63)
+		k = 63;
 	*n = k;
 	*nsel = wmsel % (k ? k : 1);
 	return 1;
@@ -690,8 +764,6 @@ entrymatch(KeySym ksym, unsigned int state)
 int
 wmkey(XKeyEvent *e, KeySym ksym, char *buf, int len)
 {
-	int dir = 0;
-
 	if (wmmode == WM_OFF) {
 		if (entrymatch(ksym, e->state)) {
 			wmmode = WM_MENU;
@@ -705,10 +777,8 @@ wmkey(XKeyEvent *e, KeySym ksym, char *buf, int len)
 	switch (wmmode) {
 	case WM_RENAME:
 		if (ksym == XK_Return) {
-			WmTab *t = curtab();
-			if (t->name) free(t->name);
 			wmbuf[wmbuflen] = '\0';
-			t->name = xstrdup(wmbuflen ? wmbuf : "tab");
+			wmtabrename(curtab()->id, wmbuflen ? wmbuf : "tab");
 			wmmode = WM_OFF;
 		} else if (ksym == XK_Escape) {
 			wmmode = WM_OFF;
@@ -744,11 +814,9 @@ wmkey(XKeyEvent *e, KeySym ksym, char *buf, int len)
 			wmbuflen = 0;
 			wmbuf[0] = '\0';
 		} else if (ksym == XK_Tab || ksym == XK_Down || ksym == 'j') {
-			dir = 1;
-			wmsel += dir;
+			wmsel++;
 		} else if (ksym == XK_ISO_Left_Tab || ksym == XK_Up || ksym == 'k') {
-			dir = -1;
-			wmsel += dir;
+			wmsel--;
 		}
 		if (wmsel < 0) wmsel = 0;
 		tfulldirt();
@@ -833,26 +901,13 @@ relayout(void)
 {
 	WmRect full = { 0, 0, wmwidth, wmheight };
 	WmRect rects_[64];
-	int n, i, cw, ch;
-	WmNode *leaves[64];
-	WmNode *stack[64];
-	int sp = 0;
+	int n, i, nl, cw, ch;
+	WmNode *lv[64];
 
 	n = wmrects(curtab()->root, full, rects_, 64);
-	stack[sp++] = curtab()->root;
-	i = 0;
-	while (sp > 0) {
-		WmNode *nd = stack[--sp];
-		if (!nd->a && !nd->b) {
-			if (i < 64)
-				leaves[i++] = nd;
-		} else {
-			if (nd->b) stack[sp++] = nd->b;
-			if (nd->a) stack[sp++] = nd->a;
-		}
-	}
-	for (i = 0; i < n; i++) {
-		WmPane *p = leaves[i]->pane;
+	nl = leaves(curtab()->root, lv, 64);
+	for (i = 0; i < n && i < nl; i++) {
+		WmPane *p = lv[i]->pane;
 		cw = rects_[i].w > 0 ? rects_[i].w / wmcellw : 1;
 		ch = rects_[i].h > 0 ? rects_[i].h / wmcellh : 1;
 		if (cw < 1) cw = 1;
@@ -867,6 +922,16 @@ relayout(void)
 	}
 	stsetpane(wmactivepane());
 	tfulldirt();
+}
+
+/* allocate a pty-backed shell for p and make it the active pane */
+static void
+spawnpane(WmPane *p, const char *cwd)
+{
+	stsetpane(p);
+	tnew(1, 1);
+	ttynewpane(p, cwd, NULL, NULL, NULL, NULL);
+	wmactivate(p);
 }
 
 void
@@ -898,11 +963,7 @@ wmsplit(WmPane *p, int dir)
 	nn->parent = leaf;
 	p->node = old;
 
-	stsetpane(np);
-	tnew(1, 1);
-	ttynewpane(np, NULL, NULL, NULL, NULL, NULL);
-	wmactivate(np);
-	relayout();
+	spawnpane(np, NULL);
 }
 
 /* remove leaf n, promoting its sibling */
@@ -990,6 +1051,34 @@ wmtabactivate(int ws, int tab)
 }
 
 void
+wmtabrename(int tabid, const char *name)
+{
+	int i;
+
+	if (!name)
+		return;
+	for (i = 0; i < defaultws->ntab; i++) {
+		if (defaultws->tabs[i]->id != tabid)
+			continue;
+		free(defaultws->tabs[i]->name);
+		defaultws->tabs[i]->name = xstrdup(name);
+		if (i == defaultws->ctab)
+			wmsettitle();
+		return;
+	}
+}
+
+void
+wmwsrename(int wsid, const char *name)
+{
+	if (!name || wsid != defaultws->id)
+		return;
+	free(defaultws->name);
+	defaultws->name = xstrdup(name);
+	wmsettitle();
+}
+
+void
 wmpaneactivate(int paneid)
 {
 	WmNode *lv[64];
@@ -1001,22 +1090,29 @@ wmpaneactivate(int paneid)
 	wmactivate(lv[paneid]->pane);
 }
 
-void
-wmactivate(WmPane *p)
+/* re-synthesize the window title from the current ws/tab/pane */
+static void
+wmsettitle(void)
 {
 	char buf[256];
 
+	snprintf(buf, sizeof(buf), "[%s] %s \xe2\x80\x94 %s",
+		defaultws->name ? defaultws->name : "ws",
+		curtab()->name ? curtab()->name : "tab",
+		wmpane && wmpane->title ? wmpane->title : "");
+	xapplytitle(buf);
+}
+
+void
+wmactivate(WmPane *p)
+{
 	if (!p || !p->node)
 		return;
 	wmpane = p;
 	curtab()->active = p->node;
 	stsetpane(p);
 	relayout();
-	snprintf(buf, sizeof(buf), "[%s] %s \xe2\x80\x94 %s",
-		defaultws->name ? defaultws->name : "ws",
-		curtab()->name ? curtab()->name : "tab",
-		p->title ? p->title : "");
-	xapplytitle(buf);
+	wmsettitle();
 }
 
 WmNode *
@@ -1024,21 +1120,12 @@ wmatpoint(int x, int y)
 {
 	WmRect full = { 0, 0, wmwidth, wmheight };
 	WmRect rs[64];
-	WmNode *leaves_[64], *stack[64];
-	int n, i, sp = 0, k = 0;
+	WmNode *leaves_[64];
+	int n, i, nl;
 
 	n = wmrects(curtab()->root, full, rs, 64);
-	stack[sp++] = curtab()->root;
-	while (sp > 0) {
-		WmNode *nd = stack[--sp];
-		if (!nd->a && !nd->b) {
-			if (k < 64) leaves_[k++] = nd;
-		} else {
-			if (nd->b) stack[sp++] = nd->b;
-			if (nd->a) stack[sp++] = nd->a;
-		}
-	}
-	for (i = 0; i < n && i < k; i++) {
+	nl = leaves(curtab()->root, leaves_, 64);
+	for (i = 0; i < n && i < nl; i++) {
 		if (x >= rs[i].x && x < rs[i].x + rs[i].w &&
 		    y >= rs[i].y && y < rs[i].y + rs[i].h)
 			return leaves_[i];
@@ -1051,21 +1138,12 @@ activerect(void)
 {
 	WmRect full = { 0, 0, wmwidth, wmheight };
 	WmRect rs[64];
-	WmNode *leaves_[64], *stack[64];
-	int n, i, sp = 0, k = 0;
+	WmNode *leaves_[64];
+	int n, i, nl;
 
 	n = wmrects(curtab()->root, full, rs, 64);
-	stack[sp++] = curtab()->root;
-	while (sp > 0) {
-		WmNode *nd = stack[--sp];
-		if (!nd->a && !nd->b) {
-			if (k < 64) leaves_[k++] = nd;
-		} else {
-			if (nd->b) stack[sp++] = nd->b;
-			if (nd->a) stack[sp++] = nd->a;
-		}
-	}
-	for (i = 0; i < n && i < k; i++)
+	nl = leaves(curtab()->root, leaves_, 64);
+	for (i = 0; i < n && i < nl; i++)
 		if (leaves_[i]->pane == wmpane)
 			return rs[i];
 	return (WmRect){0, 0, 0, 0};

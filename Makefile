@@ -24,7 +24,7 @@ config.h:
 st.o: config.h st.h win.h wm.h
 x.o: arg.h config.h st.h win.h hb.h wm.h
 hb.o: st.h
-wm.o: st.h wm.h session.h
+wm.o: st.h win.h wm.h session.h
 session.o: st.h session.h
 ipc.o: st.h wm.h ipc.h
 palette.o: st.h wm.h palette.h

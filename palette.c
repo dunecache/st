@@ -22,9 +22,10 @@ static struct {
 	int shown;           /* rows actually visible (published by x.c) */
 	int mode;
 	int sub;
+	int picked;          /* item index being renamed in PA_EDIT */
 	char query[128];
 	int qlen;
-	PAItem pickitem;     /* item chosen in PA_PICK */
+
 	int px, py, pw, ph, row0y, rowh;
 	int rectvalid;
 } pa;
@@ -143,7 +144,7 @@ push(void)
 
 static void
 additem(const char *id, const char *label, const char *kw, char kind,
-	int action, int target, int target2)
+	int action, int target)
 {
 	PAItem *it = push();
 	if (!it)
@@ -154,7 +155,6 @@ additem(const char *id, const char *label, const char *kw, char kind,
 	it->kind = kind;
 	it->action = action;
 	it->target = target;
-	it->target2 = target2;
 	it->score = 0;
 }
 
@@ -162,29 +162,29 @@ additem(const char *id, const char *label, const char *kw, char kind,
 int
 pa_build(void)
 {
-	int i, nt, leaf;
+	int i, leaf;
 	WmTab *tab = wmactivetabp();
+	WmWs *ws = wmactivewsp();
 
 	pa.n = 0;
 	for (i = 0; i < (int)(sizeof(actions)/sizeof(actions[0])); i++)
 		additem(actions[i].id, actions[i].label, actions[i].kw, 'a',
-			PA_ACT_STATIC, i, 0);
+			PA_ACT_STATIC, i);
 
-	additem("ws.list", "Workspaces", "switch workspace", 'w',
-		PA_ACT_WS, 0, 0);
+	if (ws)
+		additem("ws.list", "Workspaces", "switch workspace", 'w',
+			PA_ACT_WS, ws->id);
 
-	nt = wmleaves((WmNode **)0, 0); /* 0: just to keep call shape simple */
-	(void)nt;
 	leaf = wmleafcount();
 	for (i = 0; i < leaf; i++) {
 		char id[48], lab[64];
 		snprintf(id, sizeof(id), "pane.focus.%d", i);
 		snprintf(lab, sizeof(lab), "Focus pane %d", i);
-		additem(id, lab, "switch pane", 'p', PA_ACT_PANE, i, 0);
+		additem(id, lab, "switch pane", 'p', PA_ACT_PANE, i);
 	}
 	if (tab)
 		additem("tab.rename", "Rename tab", "title", 't',
-			PA_ACT_TAB, tab->id, 0);
+			PA_ACT_TAB, tab->id);
 
 	return pa.n;
 }
@@ -245,6 +245,7 @@ openmode(int mode)
 	pa_build();
 	pa.mode = mode;
 	pa.sub = PA_LIST;
+	pa.picked = -1;
 	clearquery();
 	pa_filter();
 	pa.vis = 1;
@@ -394,6 +395,15 @@ pa_entrycheck(void)
 }
 
 /* --- key handling --- */
+/* enter PA_EDIT on the given item index, with a fresh buffer */
+static void
+pa_edit(int idx)
+{
+	pa.picked = idx;
+	pa.sub = PA_EDIT;
+	clearquery();
+}
+
 int
 pa_key(XKeyEvent *e, KeySym ksym, char *buf, int len)
 {
@@ -412,10 +422,22 @@ pa_key(XKeyEvent *e, KeySym ksym, char *buf, int len)
 	/* palette owns input while visible */
 	if (pa.sub == PA_EDIT) {
 		if (ksym == XK_Return) {
+			pa.query[pa.qlen] = '\0';
+			if (pa.qlen > 0 && pa.picked >= 0 && pa.picked < pa.n) {
+				PAItem *it = &pa.items[pa.picked];
+				if (it->action == PA_ACT_TAB)
+					wmtabrename(it->target, pa.query);
+				else if (it->action == PA_ACT_WS)
+					wmwsrename(it->target, pa.query);
+			}
 			pa.sub = PA_LIST;
+			pa_hide();
 			return 1;
 		} else if (ksym == XK_Escape) {
-			pa.sub = PA_PICK;
+			pa.sub = PA_LIST;
+			pa.qlen = 0;
+			pa.query[0] = '\0';
+			pa_filter();
 			return 1;
 		} else if (ksym == XK_BackSpace) {
 			if (pa.qlen) pa.query[--pa.qlen] = '\0';
@@ -450,9 +472,10 @@ pa_key(XKeyEvent *e, KeySym ksym, char *buf, int len)
 	if (ksym == XK_Return) {
 		if (pa.nm == 0 || pa.sel < 0 || pa.sel >= pa.nm)
 			return 1;
-		if (pa.sub == PA_PICK) {
-			pa.pickitem = pa.items[pa.view[pa.sel]];
-			pa.sub = PA_EDIT;
+		if (pa.sub == PA_PICK ||
+		    pa.items[pa.view[pa.sel]].action == PA_ACT_TAB ||
+		    pa.items[pa.view[pa.sel]].action == PA_ACT_WS) {
+			pa_edit(pa.view[pa.sel]);
 			return 1;
 		}
 		if (pa_activate(pa.items[pa.view[pa.sel]]) == 1)
@@ -498,12 +521,13 @@ pa_click(XButtonEvent *e)
 		return 1;
 	if (pa.sub == PA_EDIT)
 		return 1;
-	if (pa.sub == PA_PICK) {
-		pa.pickitem = pa.items[pa.view[row]];
-		pa.sub = PA_EDIT;
+	pa.sel = row;
+	if (pa.sub == PA_PICK ||
+	    pa.items[pa.view[row]].action == PA_ACT_TAB ||
+	    pa.items[pa.view[row]].action == PA_ACT_WS) {
+		pa_edit(pa.view[row]);
 		return 1;
 	}
-	pa.sel = row;
 	if (pa_activate(pa.items[pa.view[row]]) == 1)
 		pa_hide();
 	return 1;
