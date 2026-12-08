@@ -2010,17 +2010,18 @@ xsbdrawifvisible(void)
 	if (!items)
 		return;
 
-	maxw = 24;
-	for (i = top; i < n && i < top + 16; i++) {
-		int l = strlen(items[i].label) + strlen(items[i].sublabel) + 3;
-		if (l > maxw) maxw = l;
-	}
-	pw = (maxw + 4) * win.cw;
 	rows = (win.h - 2 * win.ch) / win.ch;
 	rows = rows < 0 ? 0 : rows;
 	if (rows < 1) rows = 1;
 	if (sb_rows > 0 && rows > sb_rows) rows = sb_rows;
 	if (n > 0 && rows > n) rows = n;
+
+	maxw = 24;
+	for (i = top; i < n && i < top + rows; i++) {
+		int l = strlen(items[i].label) + strlen(items[i].sublabel) + 3;
+		if (l > maxw) maxw = l;
+	}
+	pw = (maxw + 4) * win.cw;
 	ph = (rows + 1) * win.ch;
 	if (pw > win.w) pw = win.w;
 	if (ph > win.h) ph = win.h;

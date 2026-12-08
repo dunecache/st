@@ -387,10 +387,6 @@ readproc(const char *path, char *buf, size_t sz)
 	return n;
 }
 
-/*
- * Append a matched AI process if not already present (dedup by pid).
- * comm-only when lite is set; otherwise also try cmdline argv[0] basename.
- */
 /* session status from process state: R=running, S/D/T=waiting, Z/X=completed */
 static const char *
 procstatus(int pid)
@@ -422,6 +418,10 @@ procstatus(int pid)
 	}
 }
 
+/*
+ * Append a matched AI process if not already present (dedup by pid).
+ * comm-only when lite is set; otherwise also try cmdline argv[0] basename.
+ */
 static void
 tryaiproc(int pid, int lite)
 {
@@ -469,7 +469,7 @@ descendants(int pid, int *out, int cap)
 		if (c <= 0)
 			continue;
 		out[n++] = c;
-		/* one level of recursion keeps the walk bounded */
+		/* recurse but the cap bounds total work */
 		i = descendants(c, out + n, cap - n);
 		n += i;
 	}
