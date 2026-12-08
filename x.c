@@ -2001,7 +2001,7 @@ xsbdrawifvisible(void)
 	const SItem *items;
 	char line[256];
 	Line tmp;
-	static int sb_lastw = -1, sb_lasth = -1;
+	static int sb_lastw = -1, sb_lasth = -1, sb_lastcw = -1, sb_lastch = -1;
 
 	if (!sb_visible())
 		return;
@@ -2009,10 +2009,14 @@ xsbdrawifvisible(void)
 	if (!items)
 		return;
 
-	/* lazy geometry recompute on window size change */
-	if (win.w != sb_lastw || win.h != sb_lasth) {
+	/* lazy geometry recompute on window resize or font/zoom change
+	 * (zoom changes cell metrics without necessarily changing win.w/h) */
+	if (win.w != sb_lastw || win.h != sb_lasth ||
+	    win.cw != sb_lastcw || win.ch != sb_lastch) {
 		sb_lastw = win.w;
 		sb_lasth = win.h;
+		sb_lastcw = win.cw;
+		sb_lastch = win.ch;
 	}
 
 	maxw = 24;
