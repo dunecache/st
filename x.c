@@ -2450,6 +2450,11 @@ run(void)
 		int maxfd;
 		int paneready = 0;
 
+		if (quitflag) {
+			wmflushsession();
+			exit(0);
+		}
+
 		/* the active pane's fd can change (split/close); never cache it */
 		ttyfd = wmactivepane()->cmdfd;
 		maxfd = MAX(xfd, ttyfd);
@@ -2831,8 +2836,16 @@ run:
 	XSetLocaleModifiers("");
         xrdb_load();
 	signal(SIGUSR1, reload);
-	signal(SIGTERM, onsignal);
-	signal(SIGHUP, onsignal);
+	{
+		struct sigaction sa;
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_handler = onsignal;
+		sigemptyset(&sa.sa_mask);
+		sa.sa_flags = 0;  /* no SA_RESTART: interrupt pselect */
+		sigaction(SIGTERM, &sa, NULL);
+		sigaction(SIGHUP, &sa, NULL);
+		sigaction(SIGINT, &sa, NULL);
+	}
 
 	if(!(xw.dpy = XOpenDisplay(NULL)))
 		die("Can't open display\n");

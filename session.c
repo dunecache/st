@@ -108,6 +108,10 @@ session_save(const char *name, const SessionRow *rows, int n)
 		" VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10);", -1, &pid, NULL);
 
 	tabid = 0;
+	{
+	int idof[4096];
+	for (i = 0; i < n && i < 4096; i++)
+		idof[i] = 0;
 	for (i = 0; i < n; i++) {
 		const SessionRow *r = &rows[i];
 		if (r->ws != prevws) {
@@ -133,8 +137,10 @@ session_save(const char *name, const SessionRow *rows, int n)
 			prevtab = r->tab;
 		}
 		sqlite3_bind_int64(pid, 1, tabid);
-		if (r->parent >= 0) sqlite3_bind_int(pid, 2, r->parent);
-		else sqlite3_bind_null(pid, 2);
+		if (r->parent >= 0 && r->parent < 4096 && idof[r->parent])
+			sqlite3_bind_int(pid, 2, idof[r->parent]);
+		else
+			sqlite3_bind_null(pid, 2);
 		sqlite3_bind_int(pid, 3, r->slot);
 		sqlite3_bind_text(pid, 4,
 			r->split == 'v' ? "v" : r->split ? "h" : "leaf",
@@ -149,6 +155,8 @@ session_save(const char *name, const SessionRow *rows, int n)
 		else sqlite3_bind_null(pid, 9);
 		sqlite3_bind_int64(pid, 10, now);
 		sqlite3_step(pid); sqlite3_reset(pid);
+		idof[i] = sqlite3_last_insert_rowid(db);
+	}
 	}
 	sqlite3_finalize(wid);
 	sqlite3_finalize(tid);
@@ -191,8 +199,7 @@ session_restore(const char *name, SessionRow **rows, int *n)
 		r->tab = sqlite3_column_int(q, 3);
 		r->tabname = sqlite3_column_text(q, 4) ? strdup((const char *)sqlite3_column_text(q, 4)) : NULL;
 		r->pane = sqlite3_column_int(q, 5);
-		r->parent = sqlite3_column_type(q, 6) == SQLITE_NULL ? -1 : sqlite3_column_int(q, 6);
-		r->slot = sqlite3_column_int(q, 7);
+		r->parent = sqlite3_column_type(q, 6) == SQLITE_NULL ? -1 : sqlite3_column_int(q, 6);		r->slot = sqlite3_column_int(q, 7);
 		{
 			const char *sp = (const char *)sqlite3_column_text(q, 8);
 			r->split = (sp && sp[0] == 'v') ? 'v' : (sp && sp[0] == 'h') ? 'h' : 0;
@@ -204,6 +211,27 @@ session_restore(const char *name, SessionRow **rows, int *n)
 		r->cmd = sqlite3_column_text(q, 13) ? strdup((const char *)sqlite3_column_text(q, 13)) : NULL;
 	}
 	sqlite3_finalize(q);
+
+	/* the tree stores parent as a dense row index, but the query returns
+	 * DB autoincrement ids; remap both pane and parent to positions (rows
+	 * are ordered so a parent always precedes its children) */
+	{
+		int *orig = calloc(cnt ? cnt : 1, sizeof(int));
+		int i, j;
+		if (orig) {
+			for (i = 0; i < cnt; i++)
+				orig[i] = out[i].pane;
+			for (i = 0; i < cnt; i++) {
+				int par = out[i].parent;
+				out[i].pane = i;
+				out[i].parent = -1;
+				for (j = 0; j < i && par >= 0; j++)
+					if (orig[j] == par)
+						out[i].parent = j;
+			}
+			free(orig);
+		}
+	}
 	*rows = out;
 	*n = cnt;
 	return cnt > 0 ? 0 : -1;

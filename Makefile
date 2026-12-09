@@ -41,6 +41,7 @@ test: st
 	bash tests/wm-smoke.sh
 	bash tests/sidebar-smoke.sh
 	bash tests/input-smoke.sh
+	bash tests/session-roundtrip.sh
 
 perf: st
 	bash tests/perf.sh

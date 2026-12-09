@@ -499,9 +499,9 @@ wmtitle(WmPane *p, const char *s)
 	p->title = s ? xstrdup(s) : NULL;
 }
 
-/* flatten the active workspace tree into session rows */
+/* flatten one tab's tree into rows; parent is the dense row index */
 static int
-flatnode(WmNode *n, int parent, int slot, SessionRow *rows, int i, int cap)
+flatnode(WmWs *ws, WmTab *tab, WmNode *n, int parent, int slot, SessionRow *rows, int i, int cap)
 {
 	SessionRow *r;
 
@@ -509,11 +509,11 @@ flatnode(WmNode *n, int parent, int slot, SessionRow *rows, int i, int cap)
 		return i;
 	r = &rows[i];
 
-	r->ws = 0;
-	r->wsname = wmactivewsp()->name;
-	r->project = wmactivewsp()->project;
-	r->tab = 0;
-	r->tabname = curtab()->name;
+	r->ws = ws->id;
+	r->wsname = ws->name;
+	r->project = ws->project;
+	r->tab = tab->id;
+	r->tabname = tab->name;
 	r->pane = i;
 	r->parent = parent;
 	r->slot = slot;
@@ -525,22 +525,27 @@ flatnode(WmNode *n, int parent, int slot, SessionRow *rows, int i, int cap)
 	r->cmd = NULL;
 	i++;
 	if (n->a)
-		i = flatnode(n->a, r->pane, 0, rows, i, cap);
+		i = flatnode(ws, tab, n->a, r->pane, 0, rows, i, cap);
 	if (n->b)
-		i = flatnode(n->b, r->pane, 1, rows, i, cap);
+		i = flatnode(ws, tab, n->b, r->pane, 1, rows, i, cap);
 	return i;
 }
 
 int
 wmflatten(SessionRow **out, int *n)
 {
-	int cap = 256;
+	int cap = 4096, k = 0, w, t;
 	SessionRow *rows = calloc(cap, sizeof(SessionRow));
-	int k = 0;
 
 	if (!rows)
 		return -1;
-	k = flatnode(curtab()->root, -1, 0, rows, 0, cap);
+	for (w = 0; w < nws; w++)
+		for (t = 0; t < wss[w]->ntab; t++) {
+			if (k >= cap)
+				break;
+			k = flatnode(wss[w], wss[w]->tabs[t], wss[w]->tabs[t]->root,
+				-1, 0, rows, k, cap);
+		}
 	*out = rows;
 	*n = k;
 	return 0;
@@ -576,33 +581,120 @@ buildnode(const SessionRow *rows, int n, int idx)
 		else if (rows[i].slot == 1 && !nd->b)
 			nd->b = buildnode(rows, n, i);
 	}
+	/* a split with no children (corrupt/incomplete rows) is a leaf */
+	if (!nd->a && !nd->b) {
+		if (!(nd->pane = calloc(1, sizeof(WmPane))))
+			die("wm: out of memory\n");
+		nd->pane->cmdfd = -1;
+		nd->pane->node = nd;
+	}
 	return nd;
 }
 
 int
 wmrebuild(const SessionRow *rows, int n)
 {
-	WmNode *root, *lv[64];
-	int i, k;
+	WmWs *ws, **grown;
+	WmTab *tab, **tg;
+	WmNode *root;
+	int i, j, w, k, start;
 
 	if (n <= 0)
 		return -1;
-	root = buildnode(rows, n, 0);
-	curtab()->root = root;
-	curtab()->active = root;
-	{
-		WmNode *nd = root;
-		while (nd->a || nd->b)
-			nd = nd->a ? nd->a : nd->b;
-		curtab()->active = nd;
-		wmpane = nd->pane;
+	/* drop the tree wminit created */
+	while (nws > 0) {
+		WmWs *old = wss[--nws];
+		int t, x;
+		for (t = 0; t < old->ntab; t++) {
+			WmTab *ot = old->tabs[t];
+			WmNode *lv[64];
+			int nl = leaves(ot->root, lv, 64);
+			for (x = 0; x < nl; x++)
+				if (lv[x]->pane->cmdfd >= 0)
+					close(lv[x]->pane->cmdfd);
+			freeleaf(ot->root);
+			free(ot->name);
+			free(ot);
+		}
+		free(old->tabs);
+		free(old->name);
+		free(old->project);
+		free(old);
 	}
+	free(wss);
+	wss = NULL;
+	cws = 0;
+
+	for (i = 0; i < n; ) {
+		int wsid = rows[i].ws;
+		ws = calloc(1, sizeof(*ws));
+		if (!ws)
+			die("wm: out of memory\n");
+		ws->id = wmnextid++;
+		ws->name = xstrdup(rows[i].wsname ? rows[i].wsname : "ws");
+		ws->project = rows[i].project ? xstrdup(rows[i].project) : NULL;
+		ws->tabs = NULL;
+		for (j = i; j < n && rows[j].ws == wsid; ) {
+			int tabid = rows[j].tab;
+			start = j;
+			while (j < n && rows[j].ws == wsid && rows[j].tab == tabid)
+				j++;
+			tab = calloc(1, sizeof(*tab));
+			if (!tab)
+				die("wm: out of memory\n");
+			tab->id = wmnextid++;
+			tab->name = xstrdup(rows[start].tabname ? rows[start].tabname : "tab");
+			/* build this tab's tree from rows[start..j) with a local
+			 * base so parent positions index within the slice */
+			{
+				int cnt = j - start, q;
+				SessionRow *slice = calloc(cnt, sizeof(SessionRow));
+				if (!slice)
+					die("wm: out of memory\n");
+				for (q = 0; q < cnt; q++) {
+					slice[q] = rows[start + q];
+					if (slice[q].parent >= 0)
+						slice[q].parent -= start;
+				}
+				root = buildnode(slice, cnt, 0);
+				free(slice);
+			}
+			tab->root = root;
+			tab->active = root;
+			{
+				WmNode *nd = root;
+				while (nd->a || nd->b)
+					nd = nd->a ? nd->a : nd->b;
+				tab->active = nd;
+			}
+			tg = realloc(ws->tabs, (ws->ntab + 1) * sizeof(WmTab *));
+			if (!tg)
+				die("wm: out of memory\n");
+			ws->tabs = tg;
+			ws->tabs[ws->ntab++] = tab;
+		}
+		ws->ctab = 0;
+		grown = realloc(wss, (nws + 1) * sizeof(WmWs *));
+		if (!grown)
+			die("wm: out of memory\n");
+		wss = grown;
+		wss[nws++] = ws;
+		i = j;
+	}
+	cws = 0;
 	/* allocate screen state for every leaf before anything draws */
-	k = leaves(root, lv, 64);
-	for (i = 0; i < k; i++) {
-		stsetpane(lv[i]->pane);
-		tnew(1, 1);
+	for (w = 0; w < nws; w++) {
+		int t;
+		for (t = 0; t < wss[w]->ntab; t++) {
+			WmNode *lv[64];
+			k = leaves(wss[w]->tabs[t]->root, lv, 64);
+			for (i = 0; i < k; i++) {
+				stsetpane(lv[i]->pane);
+				tnew(1, 1);
+			}
+		}
 	}
+	wmpane = wss[cws]->tabs[0]->active->pane;
 	stsetpane(wmpane);
 	return 0;
 }
