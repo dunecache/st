@@ -28,7 +28,7 @@ SOCK="$XDG_RUNTIME_DIR/st/latest"
 for _ in $(seq 20); do [ -S "$SOCK" ] && break; sleep 0.2; done
 
 python3 - "$SOCK" <<'PY'
-import socket, sys
+import re, socket, sys
 sock = sys.argv[1]
 def q(cmd):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -38,9 +38,25 @@ def q(cmd):
         if not x: break
         d += x
     s.close(); return d
-for i in range(20):
+def nid(cmd):
+    m = re.search(r"OK\n(\d+)", q(cmd).decode())
+    return int(m.group(1)) if m else -1
+for i in range(12):
     q("pane split h"); q("pane split v"); q("pane equalize")
+    w = nid("ws new asanws%d" % i)
+    t = nid("tab new asantab%d" % i)
+    q("pane split h")
+    q("palette show")
+    q("palette exec ws.%d" % w)
+    q("palette exec tab.%d.%d" % (w, t))
+    q("palette hide")
+    q("ws rename %d asanren%d" % (w, i))
+    q("tab rename asantabren%d" % i)
+    q("palette toggle"); q("palette exec pane.equalize"); q("palette toggle")
+    q("wm sidebar show"); q("wm sidebar hide")
+    q("ws switch %d" % w); q("tab switch %d" % t)
     q("session save asan%d" % (i % 3)); q("info"); q("ping")
+    q("tab close %d" % t); q("ws close %d" % w)
 print("scenario loop done")
 PY
 

@@ -353,6 +353,14 @@ static Shortcut shortcuts[] = {
   { MODKEY,               XK_y,           externalpipe,   {.v = copyurlcmd } },
   { MODKEY,               XK_o,           externalpipe,   {.v = copyoutput } },
   { TERMMOD,              XK_Return,      newterm,        {.i =  0} },
+  { MODKEY|ShiftMask,     XK_t,           tabnew,         {.i =  0} },
+  { MODKEY|ShiftMask,     XK_w,           tabclose,       {.i =  0} },
+  { MODKEY|ShiftMask,     XK_Left,        tabprev,        {.i =  0} },
+  { MODKEY|ShiftMask,     XK_Right,       tabnext,        {.i =  0} },
+  { MODKEY|ShiftMask,     XK_Up,          wsnext,         {.i =  0} },
+  { MODKEY|ShiftMask,     XK_Down,        wsprev,         {.i =  0} },
+  { MODKEY|ShiftMask,     XK_n,           wsnew,          {.i =  0} },
+  { MODKEY|ShiftMask,     XK_q,           wsclose,        {.i =  0} },
 
 };
 
