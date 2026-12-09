@@ -63,6 +63,8 @@ The Makefile compiles the sources listed in `SRC`. It links against X11, Xft, fo
 
 Scrollback capacity is `HISTSIZE` (default 2000, defined in `st.h`). Override it at build time, for example `make CPPFLAGS=-DHISTSIZE=5000`; `config.mk` has a commented example.
 
+SQLite is only used for optional session persistence: it is enabled by default (`USE_SQLITE=1` in `config.mk`) and can be dropped with `make USE_SQLITE=0`.
+
 Build output binary is `st` (installed to `$(PREFIX)/bin`, default `/usr/local/bin`). Helpers `st-copyout` and `st-urlhandler` are installed alongside.
 
 ## Runtime

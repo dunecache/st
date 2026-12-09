@@ -206,6 +206,15 @@ static int match(uint, uint);
 static void run(void);
 static void usage(void);
 
+static volatile sig_atomic_t quitflag;
+
+static void
+onsignal(int sig)
+{
+	(void)sig;
+	quitflag = 1;
+}
+
 static void (*handler[LASTEvent])(XEvent *) = {
 	[KeyPress] = kpress,
 	[ClientMessage] = cmessage,
@@ -272,6 +281,7 @@ static char *opt_embed = NULL;
 static char *opt_font  = NULL;
 static char *opt_io    = NULL;
 static char *opt_restore = NULL;
+static int restore_requested;
 static char *opt_line  = NULL;
 static char *opt_name  = NULL;
 static char *opt_title = NULL;
@@ -2440,6 +2450,11 @@ run(void)
 		int maxfd;
 		int paneready = 0;
 
+		if (quitflag) {
+			wmflushsession();
+			exit(0);
+		}
+
 		/* the active pane's fd can change (split/close); never cache it */
 		ttyfd = wmactivepane()->cmdfd;
 		maxfd = MAX(xfd, ttyfd);
@@ -2464,13 +2479,29 @@ run(void)
 				timeout = remain;
 		}
 
+		/* fold the 500ms autosave deadline into the wait so an idle loop
+		 * still wakes to flush a dirty session */
+		if (wmsessionpending()) {
+			double remain = wmflushremain();
+			if (remain <= 0) {
+				wmflushsession();
+			} else if (timeout < 0 || remain < timeout) {
+				timeout = remain;
+			}
+		}
+
 		seltv.tv_sec = timeout / 1E3;
 		seltv.tv_nsec = 1E6 * (timeout - 1E3 * seltv.tv_sec);
 		tv = timeout >= 0 ? &seltv : NULL;
 
 		if (pselect(maxfd+1, &rfd, NULL, NULL, tv, NULL) < 0) {
-			if (errno == EINTR)
+			if (errno == EINTR) {
+				if (quitflag) {
+					wmflushsession();
+					exit(0);
+				}
 				continue;
+			}
 			die("select failed: %s\n", strerror(errno));
 		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
@@ -2721,11 +2752,11 @@ void
 usage(void)
 {
 	die("usage: %s [-aiv] [-c class] [-f font] [-g geometry]"
-	    " [-n name] [-o file]\n"
+	    " [-n name] [-o file] [-R [session]]\n"
 	    "          [-T title] [-t title] [-w windowid]"
 	    " [[-e] command [args ...]]\n"
 	    "       %s [-aiv] [-c class] [-f font] [-g geometry]"
-	    " [-n name] [-o file]\n"
+	    " [-n name] [-o file] [-R [session]]\n"
 	    "          [-T title] [-t title] [-w windowid] -l line"
 	    " [stty_args ...]\n", argv0, argv0);
 }
@@ -2765,7 +2796,14 @@ main(int argc, char *argv[])
 		opt_io = EARGF(usage());
 		break;
 	case 'R':
-		opt_restore = EARGF(usage());
+		restore_requested = 1;
+		if (argv[0][i_+1] != '\0') {
+			opt_restore = &argv[0][i_+1];
+			brk_ = 1;
+		} else if (argv[1] && argv[1][0] != '-') {
+			opt_restore = argv[1];
+			argc--, argv++;
+		}
 		break;
 	case 'l':
 		opt_line = EARGF(usage());
@@ -2798,6 +2836,16 @@ run:
 	XSetLocaleModifiers("");
         xrdb_load();
 	signal(SIGUSR1, reload);
+	{
+		struct sigaction sa;
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_handler = onsignal;
+		sigemptyset(&sa.sa_mask);
+		sa.sa_flags = 0;  /* no SA_RESTART: interrupt pselect */
+		sigaction(SIGTERM, &sa, NULL);
+		sigaction(SIGHUP, &sa, NULL);
+		sigaction(SIGINT, &sa, NULL);
+	}
 
 	if(!(xw.dpy = XOpenDisplay(NULL)))
 		die("Can't open display\n");
@@ -2807,17 +2855,28 @@ run:
 	rows = MAX(rows, 1);
 	signal(SIGUSR1, reload);
 	wminit();
-	if (opt_restore) {
-		char path[PATH_MAX], *dir;
+	atexit(wmflushsession);
+	if (wmsessionenabled()) {
+		const char *path = wmsessionpath();
+		char dir[PATH_MAX], *slash;
 
-		dir = getenv("XDG_STATE_HOME");
-		if (dir && *dir)
-			snprintf(path, sizeof(path), "%s/st/st.sqlite3", dir);
-		else
-			snprintf(path, sizeof(path), "%s/.local/state/st/st.sqlite3",
-				getenv("HOME") ? getenv("HOME") : ".");
-		if (session_open(path) == 0)
-			wmrestore(opt_restore);
+		snprintf(dir, sizeof(dir), "%s", path);
+		if ((slash = strrchr(dir, '/'))) {
+			*slash = '\0';
+			wmmkdirp(dir);
+		}
+		session_open(path);
+	}
+	if (restore_requested || (wm_restore[0] && strcmp(wm_restore, "off"))) {
+		const char *want = opt_restore ? opt_restore : wm_restore;
+		if (wmsessionenabled()) {
+			if (!strcmp(want, "last"))
+				wmrestorelatest();
+			else {
+				wmsetsessionname(want);
+				wmrestore(want);
+			}
+		}
 	}
 	tnew(cols, rows);
 	xinit(cols, rows);

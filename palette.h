@@ -25,7 +25,6 @@ typedef struct {
 	char kind;          /* 'a' static, 'w' ws, 't' tab, 'p' pane, 's' ai session, 'h' harness */
 	int action;         /* PA_ACT_* */
 	int target;         /* ws/tab/pane id or pid */
-	int target2;        /* second id (e.g. tab within ws) */
 	int score;          /* match score */
 } PAItem;
 

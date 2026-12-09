@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <limits.h>
 
 #include "session.h"
 
@@ -107,6 +108,10 @@ session_save(const char *name, const SessionRow *rows, int n)
 		" VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10);", -1, &pid, NULL);
 
 	tabid = 0;
+	{
+	int idof[4096];
+	for (i = 0; i < n && i < 4096; i++)
+		idof[i] = 0;
 	for (i = 0; i < n; i++) {
 		const SessionRow *r = &rows[i];
 		if (r->ws != prevws) {
@@ -132,12 +137,14 @@ session_save(const char *name, const SessionRow *rows, int n)
 			prevtab = r->tab;
 		}
 		sqlite3_bind_int64(pid, 1, tabid);
-		if (r->parent >= 0) sqlite3_bind_int(pid, 2, r->parent);
-		else sqlite3_bind_null(pid, 2);
+		if (r->parent >= 0 && r->parent < 4096 && idof[r->parent])
+			sqlite3_bind_int(pid, 2, idof[r->parent]);
+		else
+			sqlite3_bind_null(pid, 2);
 		sqlite3_bind_int(pid, 3, r->slot);
-		sqlite3_bind_text(pid, 4, r->split ? "h" : "leaf", -1, SQLITE_STATIC);
-		if (r->split) sqlite3_bind_text(pid, 4,
-			r->split == 'v' ? "v" : "h", -1, SQLITE_STATIC);
+		sqlite3_bind_text(pid, 4,
+			r->split == 'v' ? "v" : r->split ? "h" : "leaf",
+			-1, SQLITE_STATIC);
 		sqlite3_bind_double(pid, 5, r->ratio);
 		sqlite3_bind_int(pid, 6, r->leaf);
 		if (r->cwd) sqlite3_bind_text(pid, 7, r->cwd, -1, SQLITE_STATIC);
@@ -148,6 +155,8 @@ session_save(const char *name, const SessionRow *rows, int n)
 		else sqlite3_bind_null(pid, 9);
 		sqlite3_bind_int64(pid, 10, now);
 		sqlite3_step(pid); sqlite3_reset(pid);
+		idof[i] = sqlite3_last_insert_rowid(db);
+	}
 	}
 	sqlite3_finalize(wid);
 	sqlite3_finalize(tid);
@@ -178,9 +187,24 @@ session_restore(const char *name, SessionRow **rows, int *n)
 	sqlite3_bind_text(q, 1, name, -1, SQLITE_STATIC);
 	while (sqlite3_step(q) == SQLITE_ROW) {
 		if (cnt >= cap) {
+			SessionRow *grown;
 			cap = cap ? cap * 2 : 16;
-			out = realloc(out, cap * sizeof(*out));
-			if (!out) { sqlite3_finalize(q); return -1; }
+			grown = realloc(out, cap * sizeof(*out));
+			if (!grown) {
+				int z;
+				for (z = 0; z < cnt; z++) {
+					free((char *)out[z].wsname);
+					free((char *)out[z].project);
+					free((char *)out[z].tabname);
+					free((char *)out[z].cwd);
+					free((char *)out[z].title);
+					free((char *)out[z].cmd);
+				}
+				free(out);
+				sqlite3_finalize(q);
+				return -1;
+			}
+			out = grown;
 		}
 		SessionRow *r = &out[cnt++];
 		memset(r, 0, sizeof(*r));
@@ -203,26 +227,93 @@ session_restore(const char *name, SessionRow **rows, int *n)
 		r->cmd = sqlite3_column_text(q, 13) ? strdup((const char *)sqlite3_column_text(q, 13)) : NULL;
 	}
 	sqlite3_finalize(q);
+
+	/* the tree stores parent as a dense row index, but the query returns
+	 * DB autoincrement ids; remap both pane and parent to positions (rows
+	 * are ordered so a parent always precedes its children) */
+	{
+		int *orig = calloc(cnt ? cnt : 1, sizeof(int));
+		int i, j;
+		if (orig) {
+			for (i = 0; i < cnt; i++)
+				orig[i] = out[i].pane;
+			for (i = 0; i < cnt; i++) {
+				int par = out[i].parent;
+				out[i].pane = i;
+				out[i].parent = -1;
+				for (j = 0; j < i && par >= 0; j++)
+					if (orig[j] == par)
+						out[i].parent = j;
+			}
+			free(orig);
+		}
+	}
 	*rows = out;
 	*n = cnt;
 	return cnt > 0 ? 0 : -1;
 }
 
 int
-session_list(void)
+session_restorelatest(SessionRow **rows, int *n, char *name, size_t namesz)
 {
 	sqlite3_stmt *q;
+	char nm[256] = "";
 	int rc;
 
 	if (!db)
 		return -1;
+	if (sqlite3_prepare_v2(db, "SELECT name FROM sessions ORDER BY last_active DESC LIMIT 1;",
+			-1, &q, NULL) != SQLITE_OK)
+		return -1;
+	rc = sqlite3_step(q);
+	if (rc == SQLITE_ROW)
+		snprintf(nm, sizeof(nm), "%s", sqlite3_column_text(q, 0));
+	sqlite3_finalize(q);
+	if (rc != SQLITE_ROW)
+		return -1;
+	if (name && namesz)
+		snprintf(name, namesz, "%s", nm);
+	return session_restore(nm, rows, n);
+}
+
+int
+session_list(void)
+{
+	return session_listbuf(NULL, 0);
+}
+
+/* append "name\n" for each session, newest first, into buf (bounded and always
+ * NUL-terminated); returns the number of bytes the full listing needs, or -1
+ * on error */
+int
+session_listbuf(char *buf, size_t sz)
+{
+	sqlite3_stmt *q;
+	size_t used = 0;
+	int rc;
+
+	if (!db)
+		return -1;
+	if (buf && sz)
+		buf[0] = '\0';
 	if (sqlite3_prepare_v2(db, "SELECT name,last_active FROM sessions ORDER BY last_active DESC;",
 			-1, &q, NULL) != SQLITE_OK)
 		return -1;
-	while ((rc = sqlite3_step(q)) == SQLITE_ROW)
-		printf("%s\n", sqlite3_column_text(q, 0));
+	while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+		const char *nm = (const char *)sqlite3_column_text(q, 0);
+		size_t w;
+		if (!nm)
+			continue;
+		w = strlen(nm) + 1;   /* name plus newline */
+		if (buf && sz && used + w < sz) {
+			memcpy(buf + used, nm, w - 1);
+			buf[used + w - 1] = '\n';
+			buf[used + w] = '\0';
+		}
+		used += w;
+	}
 	sqlite3_finalize(q);
-	return 0;
+	return used > INT_MAX ? INT_MAX : (int)used;
 }
 
 #else /* !USE_SQLITE */
@@ -232,6 +323,8 @@ int  session_open(const char *p) { (void)p; return -1; }
 void session_close(void) {}
 int  session_save(const char *n, const SessionRow *r, int c) { (void)n;(void)r;(void)c; return -1; }
 int  session_restore(const char *n, SessionRow **r, int *c) { (void)n;(void)r;(void)c; return -1; }
+int  session_restorelatest(SessionRow **r, int *c, char *nm, size_t nz) { (void)r;(void)c;(void)nm;(void)nz; return -1; }
 int  session_list(void) { return 0; }
+int  session_listbuf(char *buf, size_t sz) { if (buf && sz) buf[0] = '\0'; return 0; }
 
 #endif

@@ -9,6 +9,7 @@ command -v python3 >/dev/null || { echo "SKIP: python3 not found"; exit 0; }
 
 TMP=$(mktemp -d)
 export XDG_RUNTIME_DIR="$TMP/rt"; mkdir -p "$XDG_RUNTIME_DIR"
+export XDG_STATE_HOME="$TMP/state"
 DISP=:98
 Xvfb $DISP -screen 0 800x600x24 >/dev/null 2>&1 &
 XPID=$!
@@ -56,9 +57,38 @@ expect("split h",     "pane split h","OK")
 expect("split v",     "pane split v","OK")
 expect("equalize",    "pane equalize","OK")
 expect("ping alive",  "ping",        "pong")
+expect("tab new",     "tab new",     "OK")
+expect("tab list2",   "tab list",    "OK")
+expect("ping bg",     "ping",        "pong")
+expect("ws new",      "ws new",      "OK")
+expect("ws list2",    "ws list",     "active")
+expect("ws switch",   "ws switch 1","OK")
+expect("ws rename",   "ws rename 1 main2", "OK")
+expect("term new",    "term new",    "OK")
+expect("term list",   "term list",   "OK")
+expect("term kill",   "term kill 1", "OK")
 expect("bad verb",    "bogus",       "ERR 400")
 expect("empty req",   "",            "ERR 400")
 sys.exit(1 if fail else 0)
 PY
 RC=$?
 if [ $RC -eq 0 ]; then echo "WM-SMOKE: OK"; else echo "WM-SMOKE: FAILED"; exit 1; fi
+
+# persistence: the debounced autosave should have written the session DB under
+# the isolated state dir (no real ~/.local/state/st touched)
+sleep 1
+DB="$XDG_STATE_HOME/st/st.sqlite3"
+if [ -f "$DB" ] && command -v python3 >/dev/null; then
+	NP=$(python3 - "$DB" <<'PY'
+import sqlite3, sys
+try:
+    c = sqlite3.connect(sys.argv[1])
+    print(c.execute("select count(*) from panes").fetchone()[0])
+except Exception:
+    print(0)
+PY
+)
+	if [ "${NP:-0}" -ge 1 ]; then echo "PASS: session persisted ($NP panes)"; else echo "FAIL: session DB empty"; exit 1; fi
+else
+	echo "FAIL: session DB not written at $DB"; exit 1
+fi
