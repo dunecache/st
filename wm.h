@@ -91,6 +91,7 @@ void wmratio(WmNode *, float);
 void wmequalize(WmTab *);
 void wmactivate(WmPane *);
 void wmwsactivate(int id);
+void wmwsclose(int id);
 void wmtabactivate(int ws, int tab);
 void wmtabrename(int tabid, const char *name);
 void wmwsrename(int wsid, const char *name);
