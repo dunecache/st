@@ -78,6 +78,7 @@ int wmflatten(SessionRow **, int *);
 int wmrebuild(const SessionRow *, int);
 void wmsave(const char *);
 void wmrestore(const char *);
+void wmrestorelatest(void);
 void wmspawnpending(void);
 int wmipccommand(char *line, char *out, size_t outsz);
 void wmresize(int, int);

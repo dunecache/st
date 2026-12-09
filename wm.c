@@ -594,6 +594,21 @@ wmrestore(const char *name)
 	free(rows);
 }
 
+/* restore the most recently active session, if any */
+void
+wmrestorelatest(void)
+{
+	SessionRow *rows;
+	int n;
+
+	if (!session_available())
+		return;
+	if (session_restorelatest(&rows, &n) < 0)
+		return;
+	wmrebuild(rows, n);
+	free(rows);
+}
+
 void
 wmmarkdirty(void)
 {

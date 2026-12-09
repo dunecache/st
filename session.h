@@ -27,6 +27,7 @@ int  session_open(const char *path);
 void session_close(void);
 int  session_save(const char *name, const SessionRow *rows, int n);
 int  session_restore(const char *name, SessionRow **rows, int *n);
+int  session_restorelatest(SessionRow **rows, int *n);
 int  session_list(void);
 int  session_listbuf(char *buf, size_t sz);
 int  session_available(void);

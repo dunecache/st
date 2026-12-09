@@ -281,6 +281,7 @@ static char *opt_embed = NULL;
 static char *opt_font  = NULL;
 static char *opt_io    = NULL;
 static char *opt_restore = NULL;
+static int restore_requested;
 static char *opt_line  = NULL;
 static char *opt_name  = NULL;
 static char *opt_title = NULL;
@@ -2746,11 +2747,11 @@ void
 usage(void)
 {
 	die("usage: %s [-aiv] [-c class] [-f font] [-g geometry]"
-	    " [-n name] [-o file]\n"
+	    " [-n name] [-o file] [-R [session]]\n"
 	    "          [-T title] [-t title] [-w windowid]"
 	    " [[-e] command [args ...]]\n"
 	    "       %s [-aiv] [-c class] [-f font] [-g geometry]"
-	    " [-n name] [-o file]\n"
+	    " [-n name] [-o file] [-R [session]]\n"
 	    "          [-T title] [-t title] [-w windowid] -l line"
 	    " [stty_args ...]\n", argv0, argv0);
 }
@@ -2790,7 +2791,14 @@ main(int argc, char *argv[])
 		opt_io = EARGF(usage());
 		break;
 	case 'R':
-		opt_restore = EARGF(usage());
+		restore_requested = 1;
+		if (argv[0][i_+1] != '\0') {
+			opt_restore = &argv[0][i_+1];
+			brk_ = 1;
+		} else if (argv[1] && argv[1][0] != '-') {
+			opt_restore = argv[1];
+			argc--, argv++;
+		}
 		break;
 	case 'l':
 		opt_line = EARGF(usage());
@@ -2846,14 +2854,14 @@ run:
 		}
 		session_open(path);
 	}
-	if (opt_restore || (wm_restore[0] && strcmp(wm_restore, "off"))) {
+	if (restore_requested || (wm_restore[0] && strcmp(wm_restore, "off"))) {
 		const char *want = opt_restore ? opt_restore : wm_restore;
 		if (wmsessionenabled()) {
-			if (!strcmp(want, "last"))
-				wmrestore("default");
+			if (!opt_restore || !strcmp(want, "last"))
+				wmrestorelatest();
 			else
 				wmrestore(want);
-			wmsetsessionname(want);
+			wmsetsessionname(opt_restore ? opt_restore : want);
 		}
 	}
 	tnew(cols, rows);

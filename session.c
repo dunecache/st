@@ -210,6 +210,27 @@ session_restore(const char *name, SessionRow **rows, int *n)
 }
 
 int
+session_restorelatest(SessionRow **rows, int *n)
+{
+	sqlite3_stmt *q;
+	char name[256];
+	int rc;
+
+	if (!db)
+		return -1;
+	if (sqlite3_prepare_v2(db, "SELECT name FROM sessions ORDER BY last_active DESC LIMIT 1;",
+			-1, &q, NULL) != SQLITE_OK)
+		return -1;
+	rc = sqlite3_step(q);
+	if (rc == SQLITE_ROW)
+		snprintf(name, sizeof(name), "%s", sqlite3_column_text(q, 0));
+	sqlite3_finalize(q);
+	if (rc != SQLITE_ROW)
+		return -1;
+	return session_restore(name, rows, n);
+}
+
+int
 session_list(void)
 {
 	return session_listbuf(NULL, 0);
@@ -256,6 +277,7 @@ int  session_open(const char *p) { (void)p; return -1; }
 void session_close(void) {}
 int  session_save(const char *n, const SessionRow *r, int c) { (void)n;(void)r;(void)c; return -1; }
 int  session_restore(const char *n, SessionRow **r, int *c) { (void)n;(void)r;(void)c; return -1; }
+int  session_restorelatest(SessionRow **r, int *c) { (void)r;(void)c; return -1; }
 int  session_list(void) { return 0; }
 int  session_listbuf(char *buf, size_t sz) { if (buf && sz) buf[0] = '\0'; return 0; }
 
