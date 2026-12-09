@@ -1589,7 +1589,7 @@ tsetmode(int priv, int set,const int *args, int narg)
         int alt; const int *lim;
 
 	for (lim = args + narg; args < lim; ++args) {
-		if (priv) {
+		if (priv == 1) {
 			switch (*args) {
 			case 1: /* DECCKM -- Cursor key */
 				xsetmode(set, MODE_APPCURSOR);
@@ -1726,6 +1726,12 @@ csihandle(void)
 {
 	char buf[40];
 	int len;
+
+	/* '>' (secondary DA) is consumed only by the DA2 path; for every other
+	 * final byte it must not alter terminal state, so it cannot leak into
+	 * DECSET/DECRQM (issue #6). */
+	if (csiescseq.priv == 2 && csiescseq.mode[0] != 'c')
+		return;
 
 	switch (csiescseq.mode[0]) {
 	default:
@@ -1917,7 +1923,7 @@ csihandle(void)
 		tcursor(CURSOR_LOAD);
 		break;
 	case '$':
-		if (csiescseq.mode[1] != 'p' || !csiescseq.priv)
+		if (csiescseq.mode[1] != 'p' || csiescseq.priv != 1)
 			goto unknown;
 		{
 			int pm = 0, ps = csiescseq.arg[0];
