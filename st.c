@@ -1060,6 +1060,8 @@ tnew(int col, int row)
 		free(term.line[i]);
 		free(term.alt[i]);
 	}
+	for (i = 0; i < HISTSIZE; i++)
+		free(term.hist[i]);
 	free(term.line);
 	free(term.alt);
 	free(term.dirty);

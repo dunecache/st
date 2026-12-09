@@ -74,6 +74,28 @@ newnode(WmPane *p)
 	return n;
 }
 
+/* release a pane's terminal screen state (mirrors tnew's reset) */
+static void
+tfree(WmPane *p)
+{
+	Term *t;
+	int i;
+
+	if (!p)
+		return;
+	t = &p->term;
+	for (i = 0; i < t->row; i++) {
+		free(t->line[i]);
+		free(t->alt[i]);
+	}
+	for (i = 0; i < HISTSIZE; i++)
+		free(t->hist[i]);
+	free(t->line);
+	free(t->alt);
+	free(t->dirty);
+	free(t->tabs);
+}
+
 static void
 freeleaf(WmNode *n)
 {
@@ -81,7 +103,12 @@ freeleaf(WmNode *n)
 		return;
 	freeleaf(n->a);
 	freeleaf(n->b);
-	free(n->pane);
+	if (n->pane) {
+		tfree(n->pane);
+		free(n->pane->title);
+		free(n->pane->cwd);
+		free(n->pane);
+	}
 	free(n);
 }
 
@@ -971,6 +998,7 @@ void
 wmclose(WmNode *n)
 {
 	WmNode *sib, *par, *gp, *nl;
+	sigset_t chld, old;
 
 	if (!n || n->a || n->b)
 		return;
@@ -979,6 +1007,12 @@ wmclose(WmNode *n)
 		/* last leaf: keep a fresh pane so the tree stays valid */
 		return;
 	}
+	/* closing the pty can deliver SIGCHLD for its shell; sigchld() reads the
+	 * active pane through curp, so defer it until the tree and curp are
+	 * consistent again */
+	sigemptyset(&chld);
+	sigaddset(&chld, SIGCHLD);
+	sigprocmask(SIG_BLOCK, &chld, &old);
 	sib = (par->a == n) ? par->b : par->a;
 	gp = par->parent;
 	if (gp) {
@@ -990,7 +1024,7 @@ wmclose(WmNode *n)
 		sib->parent = NULL;
 	}
 	/* if the active pane is being closed, move to a live leaf in the sibling
-	 * subtree before freeing it (otherwise wmpane dangles). */
+	 * subtree before freeing it (otherwise wmpane and curp dangle). */
 	if (wmpane == n->pane) {
 		for (nl = sib; nl->a || nl->b; nl = nl->a ? nl->a : nl->b)
 			;
@@ -1000,7 +1034,9 @@ wmclose(WmNode *n)
 		close(n->pane->cmdfd);
 	freeleaf(n);
 	curtab()->active = wmpane ? wmpane->node : sib;
+	stsetpane(wmpane);
 	relayout();
+	sigprocmask(SIG_SETMASK, &old, NULL);
 }
 
 void
