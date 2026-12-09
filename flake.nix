@@ -21,7 +21,8 @@
         devShell = pkgs.mkShell rec {
           name = "st-snazzy";
           packages = with pkgs; [
-            pkgconfig
+            pkg-config
+            xvfb
             xorg.libX11
             xorg.libXft
             fontconfig
