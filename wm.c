@@ -924,15 +924,17 @@ wmleaves(WmNode **out, int cap)
 }
 
 static void
-relayout(void)
+relayouttab(WmTab *t)
 {
 	WmRect full = { 0, 0, wmwidth, wmheight };
 	WmRect rects_[64];
 	int n, i, nl, cw, ch;
 	WmNode *lv[64];
 
-	n = wmrects(curtab()->root, full, rects_, 64);
-	nl = leaves(curtab()->root, lv, 64);
+	if (!t || !t->root)
+		return;
+	n = wmrects(t->root, full, rects_, 64);
+	nl = leaves(t->root, lv, 64);
 	for (i = 0; i < n && i < nl; i++) {
 		WmPane *p = lv[i]->pane;
 		cw = rects_[i].w > 0 ? rects_[i].w / wmcellw : 1;
@@ -947,6 +949,12 @@ relayout(void)
 			p->stale = 0;
 		}
 	}
+}
+
+static void
+relayout(void)
+{
+	relayouttab(curtab());
 	stsetpane(wmactivepane());
 	tfulldirt();
 }
