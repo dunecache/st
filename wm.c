@@ -903,13 +903,25 @@ wmipccommand(char *line, char *out, size_t outsz)
 			snprintf(out, outsz, "OK\n.\n");
 	} else if (!strcmp(verb, "tab") && arg) {
 		if (!strcmp(arg, "list")) {
+			char *wid = strtok_r(NULL, " \t\n", &save);
+			WmWs *w = wmactivewsp();
 			int i;
+			if (wid) {
+				int k;
+				w = NULL;
+				for (k = 0; k < nws; k++)
+					if (wss[k]->id == atoi(wid)) { w = wss[k]; break; }
+				if (!w) {
+					snprintf(out, outsz, "ERR 400 no such workspace\n");
+					return 400;
+				}
+			}
 			snprintf(out, outsz, "OK\n");
-			for (i = 0; i < wmactivewsp()->ntab; i++)
+			for (i = 0; i < w->ntab; i++)
 				snprintf(out + strlen(out), outsz - strlen(out),
-					"%d\t%s%s\n", wmactivewsp()->tabs[i]->id,
-					wmactivewsp()->tabs[i]->name ? wmactivewsp()->tabs[i]->name : "tab",
-					i == wmactivewsp()->ctab ? "\tactive" : "");
+					"%d\t%s%s\n", w->tabs[i]->id,
+					w->tabs[i]->name ? w->tabs[i]->name : "tab",
+					(w == wmactivewsp() && i == w->ctab) ? "\tactive" : "");
 			snprintf(out + strlen(out), outsz - strlen(out), ".\n");
 		} else if (!strcmp(arg, "rename") && save) {
 			char *nm = strtok_r(NULL, "\n", &save);
