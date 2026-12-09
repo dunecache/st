@@ -788,7 +788,7 @@ cresize(int width, int height)
 	col = MAX(1, col);
 	row = MAX(1, row);
 
-	wmresize(win.w, win.h);
+	wmresize(MAX(1, win.w - 2 * borderpx), MAX(1, win.h - 2 * borderpx));
 	wmcellmetrics(win.cw, win.ch);
 	tresize(col, row);
 	xresize(col, row);
