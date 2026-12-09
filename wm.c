@@ -27,6 +27,7 @@ static int wmnextid = 1;
 
 static void spawnpane(WmPane *p, const char *cwd);
 static void wmsettitle(void);
+static void relayouttab(WmTab *t);
 
 static WmTab *
 curtab(void)
@@ -226,7 +227,7 @@ void
 wmfdset(fd_set *rfd, int *maxfd, WmPane *active)
 {
 	WmNode *lv[64];
-	int n, i, fd;
+	int n, i, j, fd;
 
 	n = leaves(curtab()->root, lv, 64);
 	for (i = 0; i < n; i++) {
@@ -243,6 +244,26 @@ wmfdset(fd_set *rfd, int *maxfd, WmPane *active)
 		FD_SET(fd, rfd);
 		if (fd > *maxfd)
 			*maxfd = fd;
+	}
+	/* also poll panes in background tabs so their output cannot block */
+	for (j = 0; j < defaultws->ntab; j++) {
+		WmTab *t = defaultws->tabs[j];
+		if (t == curtab())
+			continue;
+		n = leaves(t->root, lv, 64);
+		for (i = 0; i < n; i++) {
+			WmPane *p = lv[i]->pane;
+			if (p->exited && p->cmdfd >= 0 && p != active) {
+				close(p->cmdfd);
+				p->cmdfd = -1;
+			}
+			fd = p->cmdfd;
+			if (fd < 0 || (active && p == active))
+				continue;
+			FD_SET(fd, rfd);
+			if (fd > *maxfd)
+				*maxfd = fd;
+		}
 	}
 	/* collect dead panes first, then close: wmclose() restructures the tree
 	 * and relayouts, so mutating while walking the lv[] snapshot is unsafe */
@@ -264,7 +285,7 @@ wmfdread(fd_set *rfd)
 {
 	WmNode *lv[64];
 	WmPane *active = wmactivepane();
-	int n, i, fd, ready = 0;
+	int n, i, j, fd, ready = 0;
 
 	n = leaves(curtab()->root, lv, 64);
 	for (i = 0; i < n; i++) {
@@ -280,6 +301,22 @@ wmfdread(fd_set *rfd)
 		ttyread();
 		ready = 1;
 	}
+	for (j = 0; j < defaultws->ntab; j++) {
+		WmTab *t = defaultws->tabs[j];
+		if (t == curtab())
+			continue;
+		n = leaves(t->root, lv, 64);
+		for (i = 0; i < n; i++) {
+			fd = lv[i]->pane->cmdfd;
+			if (fd < 0 || lv[i]->pane->exited || !FD_ISSET(fd, rfd))
+				continue;
+			stsetpane(lv[i]->pane);
+			ttyread();
+			ready = 1;
+		}
+	}
+	if (ready)
+		stsetpane(wmpane);
 	return ready;
 }
 
@@ -298,16 +335,18 @@ WmPane *
 wmreapexited(pid_t p)
 {
 	WmNode *lv[64];
-	int n, i;
+	int n, i, j;
 
-	n = leaves(curtab()->root, lv, 64);
-	for (i = 0; i < n; i++) {
-		WmPane *pane = lv[i]->pane;
-		if (pane && pane->pid == p && pane != wmpane) {
-			/* mark only: closing the fd here would invalidate the fd_set
-			 * that the interrupted pselect is still using */
-			pane->exited = 1;
-			return pane;
+	for (j = 0; j < defaultws->ntab; j++) {
+		n = leaves(defaultws->tabs[j]->root, lv, 64);
+		for (i = 0; i < n; i++) {
+			WmPane *pane = lv[i]->pane;
+			if (pane && pane->pid == p && pane != wmpane) {
+				/* mark only: closing the fd here would invalidate the fd_set
+				 * that the interrupted pselect is still using */
+				pane->exited = 1;
+				return pane;
+			}
 		}
 	}
 	return NULL;
@@ -550,19 +589,21 @@ static void
 wmrefreshcwd(void)
 {
 	WmNode *lv[64];
-	int n, i;
+	int n, i, j;
 
-	n = leaves(curtab()->root, lv, 64);
-	for (i = 0; i < n; i++) {
-		WmPane *p = lv[i]->pane;
-		char *cwd;
+	for (j = 0; j < defaultws->ntab; j++) {
+		n = leaves(defaultws->tabs[j]->root, lv, 64);
+		for (i = 0; i < n; i++) {
+			WmPane *p = lv[i]->pane;
+			char *cwd;
 
-		if (!p || p->pid <= 0)
-			continue;
-		if (!(cwd = getcwd_by_pid(p->pid)))
-			continue;
-		free(p->cwd);
-		p->cwd = cwd;
+			if (!p || p->pid <= 0)
+				continue;
+			if (!(cwd = getcwd_by_pid(p->pid)))
+				continue;
+			free(p->cwd);
+			p->cwd = cwd;
+		}
 	}
 }
 
@@ -658,16 +699,19 @@ void
 wmspawnpending(void)
 {
 	WmNode *lv[64];
-	int n, i;
+	int n, i, j;
 
-	n = leaves(curtab()->root, lv, 64);
-	for (i = 0; i < n; i++) {
-		WmPane *p = lv[i]->pane;
-		if (p && p->cmdfd < 0) {
-			stsetpane(p);
-			tnew(1, 1);
-			ttynewpane(p, p->cwd, NULL, NULL, NULL, NULL);
+	for (j = 0; j < defaultws->ntab; j++) {
+		n = leaves(defaultws->tabs[j]->root, lv, 64);
+		for (i = 0; i < n; i++) {
+			WmPane *p = lv[i]->pane;
+			if (p && p->cmdfd < 0) {
+				stsetpane(p);
+				tnew(1, 1);
+				ttynewpane(p, p->cwd, NULL, NULL, NULL, NULL);
+			}
 		}
+		relayouttab(defaultws->tabs[j]);
 	}
 	stsetpane(wmpane);
 	wmupdateproject();
