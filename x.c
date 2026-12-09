@@ -477,7 +477,8 @@ bpress(XEvent *e)
 	WmNode *hit;
 
 	if (sb_visible()) {
-		sb_click(&e->xbutton);
+		sb_click(e->xbutton.button, e->xbutton.x - borderpx,
+			e->xbutton.y - borderpx);
 		return;
 	}
 
@@ -2001,7 +2002,7 @@ xsbdrawifvisible(void)
 	const SItem *items;
 	char line[256];
 	Line tmp;
-	static int sb_lastw = -1, sb_lasth = -1, sb_lastcw = -1, sb_lastch = -1;
+	SbRect rect;
 
 	if (!sb_visible())
 		return;
@@ -2009,39 +2010,38 @@ xsbdrawifvisible(void)
 	if (!items)
 		return;
 
-	/* lazy geometry recompute on window resize or font/zoom change
-	 * (zoom changes cell metrics without necessarily changing win.w/h) */
-	if (win.w != sb_lastw || win.h != sb_lasth ||
-	    win.cw != sb_lastcw || win.ch != sb_lastch) {
-		sb_lastw = win.w;
-		sb_lasth = win.h;
-		sb_lastcw = win.cw;
-		sb_lastch = win.ch;
-	}
+	rows = (win.h - 2 * win.ch) / win.ch;
+	rows = rows < 0 ? 0 : rows;
+	if (rows < 1) rows = 1;
+	if (sb_rows > 0 && rows > sb_rows) rows = sb_rows;
+	if (n > 0 && rows > n) rows = n;
 
 	maxw = 24;
-	for (i = 0; i < n && i < 16; i++) {
+	for (i = top; i < n && i < top + rows; i++) {
 		int l = strlen(items[i].label) + strlen(items[i].sublabel) + 3;
 		if (l > maxw) maxw = l;
 	}
 	pw = (maxw + 4) * win.cw;
-	rows = (win.h - 2 * win.ch) / win.ch;
-	rows = rows < 0 ? 0 : rows;
-	if (rows < 1) rows = 1;
-	if (n > 0 && rows > n) rows = n;
 	ph = (rows + 1) * win.ch;
 	if (pw > win.w) pw = win.w;
 	if (ph > win.h) ph = win.h;
 	px = (win.w - pw) / 2;
 	py = (win.h - ph) / 2;
 	cols = pw / win.cw;
-	row0y = py;
+	row0y = py;   /* row i renders at py + i*win.ch */
 
-	sb_setpanel(px, py, pw, ph, row0y, win.ch, rows);
+	rect = (SbRect){ px - borderpx, py - borderpx, pw, ph, row0y - borderpx, win.ch, rows };
+	sb_setpanel(&rect);
 
+	/* panel background + border in absolute pixels */
 	XftDrawRect(xw.draw, &dc.col[defaultbg], px, py, pw, ph);
 	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py, pw, 1);
 	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py+ph-1, pw, 1);
+
+	/* text is positioned by borderpx + drawox/drawoy, so shift the origin
+	 * to the panel's top-left (minus borderpx, which the draw path adds) */
+	xsetdraworigin(px - borderpx, py - borderpx);
+	xsetdrawclip(px, py, pw, ph);
 
 	tmp = xmalloc(cols * sizeof(Glyph));
 	for (i = 0; i < rows; i++) {
@@ -2059,7 +2059,7 @@ xsbdrawifvisible(void)
 		if (idx == sel)
 			for (j = 0; j < cols; j++)
 				tmp[j].mode |= ATTR_REVERSE;
-		for (j = 0; j < cols && line[j]; j++)
+		for (j = 0; j < cols && j < (int)sizeof(line) - 1 && line[j]; j++)
 			tmp[j].u = (unsigned char)line[j];
 		for (j = 0; j < cols; ) {
 			int run = 1;
@@ -2070,6 +2070,7 @@ xsbdrawifvisible(void)
 		}
 	}
 	free(tmp);
+	xsetdraworigin(0, 0);
 	XftDrawSetClip(xw.draw, None);
 }
 
