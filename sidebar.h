@@ -8,6 +8,7 @@
 #include "st.h"
 
 #define SB_MAXITEMS 128
+#define SB_AI_MAX 64
 
 /* action kinds for SItem */
 enum {
@@ -30,19 +31,26 @@ typedef struct {
 	int px, py, pw, ph, row0y, rowh, rows;
 } SbRect;
 
+typedef struct {
+	int pid;
+	char name[64];
+	char status[32];
+} SbAiSession;
+
 /* config (defined in config.h) */
 extern unsigned int sb_entry;
 extern unsigned long sb_entrykey;
 extern int sb_maxitems;
 extern int sb_rows;
 
-void sb_show(void);
-void sb_hide(void);
-void sb_toggle(void);
+int  sb_show(void);
+int  sb_hide(void);
+int  sb_toggle(void);
 int  sb_visible(void);
 int  sb_key(XKeyEvent *);
 int  sb_click(int button, int x, int y);
 int  sb_ai_sessions(void);
+int  sb_ai_collect(SbAiSession *, int);
 const SItem *sb_items(int *n, int *sel, int *top);
 void sb_setpanel(SbRect *r);
 

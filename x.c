@@ -736,10 +736,17 @@ xsetsel(char *str)
 	setsel(str, CurrentTime);
 }
 
+/* an interaction overlay owns mouse motion/release while visible */
+static int
+overlaymouse(void)
+{
+	return sb_visible() || pavisible();
+}
+
 void
 brelease(XEvent *e)
 {
-	if (sb_visible())
+	if (overlaymouse())
 		return;
 
 	if (IS_SET(MODE_MOUSE) && !(e->xbutton.state & forceselmod)) {
@@ -755,7 +762,7 @@ brelease(XEvent *e)
 void
 bmotion(XEvent *e)
 {
-	if (sb_visible())
+	if (overlaymouse())
 		return;
 
 	if (IS_SET(MODE_MOUSE) && !(e->xbutton.state & forceselmod)) {
@@ -1698,7 +1705,13 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 					width, 1);
 		}
 	}
-	XftDrawSetClip(xw.draw, None);
+	/*
+	 * Preserve an overlay clip across the glyph runs of a line: normal
+	 * terminal drawing has no clip and can clear it, but palette/sidebar
+	 * rows set one and must stay clipped for every run.
+	 */
+	if (clipw <= 0 || cliph <= 0)
+		XftDrawSetClip(xw.draw, None);
 }
 
 void
@@ -1836,7 +1849,7 @@ xsettitle(char *p)
 {
 	DEFAULT(p, opt_title);
 	wmtitle(wmactivepane(), p);
-	xapplytitle(p);
+	wmrefreshtitle(); /* keep "[ws] tab \xe2\x80\x94" prefix (#24) */
 }
 
 /* set the window title string only (no pane bookkeeping) */
@@ -1943,12 +1956,15 @@ void
 xpadrawifvisible(void)
 {
 	int nm, sel, top, i, j, rows, cols, pw, ph, px, py, maxw, row0y;
+	int oox, ooy;
 	const PAItem *it;
 	char line[256];
 	Line tmp;
 
 	if (!pavisible())
 		return;
+	oox = drawox;
+	ooy = drawoy;
 	pa_view(&nm, &sel, &top);
 
 	maxw = 40;
@@ -1974,6 +1990,11 @@ xpadrawifvisible(void)
 	XftDrawRect(xw.draw, &dc.col[defaultbg], px, py, pw, ph);
 	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py, pw, 1);
 	XftDrawRect(xw.draw, &dc.col[defaultfg], px, py+ph-1, pw, 1);
+
+	/* rows are positioned by borderpx + drawox/drawoy, so shift the origin
+	 * to the panel's top-left (minus borderpx, which the draw path adds) */
+	xsetdraworigin(px - borderpx, py - borderpx);
+	xsetdrawclip(px, py, pw, ph);
 
 	tmp = xmalloc(cols * sizeof(Glyph));
 	for (i = -1; i < rows; i++) {
@@ -2002,6 +2023,7 @@ xpadrawifvisible(void)
 		}
 	}
 	free(tmp);
+	xsetdraworigin(oox, ooy);
 	XftDrawSetClip(xw.draw, None);
 }
 
@@ -2292,6 +2314,56 @@ uint
 xignoremod(void)
 {
 	return ignoremod;
+}
+
+/*
+ * Two bindings collide when one event state can match both: identical modifier
+ * masks once ignoremod is stripped, or either side matching any modifier.
+ */
+static int
+modoverlap(uint a, uint b)
+{
+	if (a == XK_ANY_MOD || b == XK_ANY_MOD)
+		return 1;
+	return (a & ~ignoremod) == (b & ~ignoremod);
+}
+
+/* Warn and make the palette entry key yield if it shadows another binding. */
+void
+pa_entrycheck(void)
+{
+	Shortcut *bp;
+	int blocked = 0;
+
+	if (!pa_entrykey)
+		return;
+
+	for (bp = shortcuts; bp < shortcuts + LEN(shortcuts); bp++) {
+		if ((unsigned long)bp->keysym == pa_entrykey &&
+		    modoverlap(pa_entry, bp->mod)) {
+			fprintf(stderr, "st: warning: palette entry key collides "
+			    "with a shortcuts[] binding; palette key disabled "
+			    "(IPC still opens the palette)\n");
+			blocked = 1;
+			break;
+		}
+	}
+	if (wm_entrykey && (unsigned long)wm_entrykey == pa_entrykey &&
+	    modoverlap(pa_entry, wm_entry)) {
+		fprintf(stderr, "st: warning: palette entry key collides with "
+		    "the workspace-menu key; palette key disabled "
+		    "(IPC still opens the palette)\n");
+		blocked = 1;
+	}
+	if (sb_entrykey && (unsigned long)sb_entrykey == pa_entrykey &&
+	    modoverlap(pa_entry, sb_entry)) {
+		fprintf(stderr, "st: warning: palette entry key collides with "
+		    "the sidebar key; palette key disabled "
+		    "(IPC still opens the palette)\n");
+		blocked = 1;
+	}
+	if (blocked)
+		pa_entrydisable();
 }
 
 char*
@@ -2855,6 +2927,7 @@ run:
 	rows = MAX(rows, 1);
 	signal(SIGUSR1, reload);
 	wminit();
+	pa_entrycheck();
 	atexit(wmflushsession);
 	if (wmsessionenabled()) {
 		const char *path = wmsessionpath();

@@ -27,7 +27,7 @@ hb.o: st.h
 wm.o: st.h win.h wm.h session.h
 session.o: st.h session.h
 ipc.o: st.h wm.h ipc.h
-palette.o: st.h wm.h palette.h
+palette.o: st.h wm.h palette.h sidebar.h
 sidebar.o: st.h wm.h sidebar.h
 boxdraw.o: config.h st.h boxdraw_data.h
 
@@ -39,7 +39,16 @@ st: $(OBJ)
 test: st
 	bash tests/vt-smoke.sh
 	bash tests/wm-smoke.sh
+	bash tests/tab-smoke.sh
+	bash tests/ws-smoke.sh
 	bash tests/sidebar-smoke.sh
+	bash tests/overlay-smoke.sh
+	bash tests/palette-smoke.sh
+	bash tests/palette-draw-smoke.sh
+	bash tests/palette-key-smoke.sh
+	bash tests/palette-mouse-smoke.sh
+	bash tests/palette-rename-smoke.sh
+	bash tests/palette-scroll-smoke.sh
 	bash tests/input-smoke.sh
 	bash tests/session-roundtrip.sh
 

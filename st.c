@@ -1103,6 +1103,72 @@ newterm(const Arg* a)
 	}
 }
 
+void
+tabnew(const Arg* a)
+{
+	WmWs *w = wmactivewsp();
+
+	(void)a;
+	if (w)
+		wmtabnew(w->id, NULL);
+}
+
+void
+tabnext(const Arg* a)
+{
+	(void)a;
+	wmtabnext();
+}
+
+void
+tabprev(const Arg* a)
+{
+	(void)a;
+	wmtabprev();
+}
+
+void
+tabclose(const Arg* a)
+{
+	WmWs *w = wmactivewsp();
+	WmTab *t = wmactivetabp();
+
+	(void)a;
+	if (w && t)
+		wmtabclose(w->id, t->id);
+}
+
+void
+wsnew(const Arg* a)
+{
+	(void)a;
+	wmwsnew(NULL);
+}
+
+void
+wsnext(const Arg* a)
+{
+	(void)a;
+	wmwsnext();
+}
+
+void
+wsprev(const Arg* a)
+{
+	(void)a;
+	wmwsprev();
+}
+
+void
+wsclose(const Arg* a)
+{
+	WmWs *w = wmactivewsp();
+
+	(void)a;
+	if (w)
+		wmwsclose(w->id);
+}
+
 char *
 getcwd_by_pid(pid_t pgid) {
 	char buf[32];

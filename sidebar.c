@@ -53,8 +53,6 @@ sb_add(char kind, int id, int action, const char *label, const char *sublabel)
 }
 
 /* fill items from live wm state; called once per show */
-static struct timespec sbfill_t0;
-
 static void
 sbuild(void)
 {
@@ -65,7 +63,6 @@ sbuild(void)
 	int i, n;
 	char buf[128];
 
-	clock_gettime(CLOCK_MONOTONIC, &sbfill_t0);
 	sb.n = 0;
 
 	/* workspaces */
@@ -126,16 +123,18 @@ sbuild(void)
 	sb_ai_sessions();
 }
 
-void
+int
 sb_show(void)
 {
 	if (sb.vis)
-		return;
+		return WM_OVL_OK;
+	if (wmoverlaycheck(WM_OVL_SIDEBAR, WM_OVL_OP_SHOW) != WM_OVL_OK)
+		return WM_OVL_BUSY;
 	if (!sb.cap) {
 		int cap = sb_maxitems > 0 ? sb_maxitems : SB_MAXITEMS;
 		sb.items = calloc(cap, sizeof(SItem));
 		if (!sb.items)
-			return;
+			return WM_OVL_FAIL;
 		sb.cap = cap;
 	}
 	sbuild();
@@ -154,11 +153,14 @@ sb_show(void)
 	sb.rectvalid = 0;
 	tfulldirt();
 	redraw();
+	return WM_OVL_OK;
 }
 
-void
+int
 sb_hide(void)
 {
+	if (!sb.vis)
+		return wmoverlaycheck(WM_OVL_SIDEBAR, WM_OVL_OP_HIDE);
 	sb.vis = 0;
 	free(sb.items);
 	sb.items = NULL;
@@ -167,15 +169,15 @@ sb_hide(void)
 	sb.rectvalid = 0;
 	tfulldirt();
 	redraw();
+	return WM_OVL_OK;
 }
 
-void
+int
 sb_toggle(void)
 {
 	if (sb.vis)
-		sb_hide();
-	else
-		sb_show();
+		return sb_hide();
+	return sb_show();
 }
 
 int
@@ -419,37 +421,42 @@ procstatus(int pid)
 }
 
 /*
- * Append a matched AI process if not already present (dedup by pid).
- * comm-only when lite is set; otherwise also try cmdline argv[0] basename.
+ * Resolve pid to an AI harness name. comm-only when lite is set; otherwise
+ * also try the cmdline argv[0] basename. Returns 1 and fills name on match.
  */
-static void
-tryaiproc(int pid, int lite)
+static int
+aiprocname(int pid, int lite, char *name, size_t sz)
 {
 	char path[64], buf[256], base[64];
 	char *slash;
-	int i;
-
-	for (i = 0; i < sb.n; i++)
-		if (sb.items[i].kind == 's' && sb.items[i].id == pid)
-			return;
 
 	if (!readcomm(pid, base, sizeof(base)))
-		return;
+		return 0;
 
 	if (!isaiproc(base)) {
 		if (lite)
-			return;
+			return 0;
 		snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
 		if (readproc(path, buf, sizeof(buf)) <= 0 || !buf[0])
-			return;
+			return 0;
 		slash = strrchr(buf, '/');
 		snprintf(base, sizeof(base), "%s", slash ? slash + 1 : buf);
 		if (!isaiproc(base))
-			return;
+			return 0;
 	}
-	if (sb.n >= sb.cap)
-		return;
-	sb_add('s', pid, SB_ACT_PANE, base, procstatus(pid));
+	snprintf(name, sz, "%s", base);
+	return 1;
+}
+
+static int
+already_ai(SbAiSession *out, int n, int pid)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (out[i].pid == pid)
+			return 1;
+	return 0;
 }
 
 /* collect descendants of pid into out[] (bounded), returns count */
@@ -477,34 +484,52 @@ descendants(int pid, int *out, int cap)
 }
 
 /*
- * Scan for running AI harnesses and append kind-'s' items. All profiles show
+ * Scan for running AI harnesses into out[] (bounded, deduped by pid). This is
+ * the single detector shared by the sidebar and the palette. All profiles show
  * this category; Lite caps cost by walking only descendants of st's panes and
- * matching comm only. Balanced/Performance scan all of /proc with a budget
- * gate. Returns the number added.
+ * matching comm only. Balanced/Performance scan all of /proc under a time
+ * budget so a slow /proc degrades instead of stalling the caller.
  */
 int
-sb_ai_sessions(void)
+sb_ai_collect(SbAiSession *out, int cap)
 {
+	struct timespec t0, now;
+	char name[64];
 	WmNode *lv[64];
-	int added_before = sb.n, lite, np, i, kids[256], nk;
-	struct timespec now;
+	int lite, n = 0, np, i;
 
-	lite = (wmprofilenow() == 0);
+	if (!out || cap <= 0)
+		return 0;
+	lite = wmislite();
+	clock_gettime(CLOCK_MONOTONIC, &t0);
 
 	if (lite) {
+		int kids[256], nk;
 		np = wmleaves(lv, 64);
-		for (i = 0; i < np; i++) {
+		for (i = 0; i < np && n < cap; i++) {
 			int j;
 			if (!lv[i]->pane)
 				continue;
 			nk = descendants((int)lv[i]->pane->pid, kids, 256);
-			for (j = 0; j < nk; j++)
-				tryaiproc(kids[j], 1);
+			for (j = 0; j < nk && n < cap; j++) {
+				clock_gettime(CLOCK_MONOTONIC, &now);
+				if (TIMEDIFF(now, t0) > 3)
+					return n;
+				if (!aiprocname(kids[j], 1, name, sizeof(name)))
+					continue;
+				if (already_ai(out, n, kids[j]))
+					continue;
+				out[n].pid = kids[j];
+				snprintf(out[n].name, sizeof(out[n].name), "%s",
+					name);
+				snprintf(out[n].status, sizeof(out[n].status),
+					"%s", procstatus(kids[j]));
+				n++;
+			}
 		}
-		return sb.n - added_before;
+		return n;
 	}
 
-	clock_gettime(CLOCK_MONOTONIC, &now);
 	{
 		DIR *d;
 		struct dirent *de;
@@ -512,7 +537,7 @@ sb_ai_sessions(void)
 
 		if (!(d = opendir("/proc")))
 			return 0;
-		while ((de = readdir(d)) != NULL) {
+		while ((de = readdir(d)) != NULL && n < cap) {
 			int pid;
 			if (de->d_name[0] < '0' || de->d_name[0] > '9')
 				continue;
@@ -520,13 +545,33 @@ sb_ai_sessions(void)
 			if (pid <= 0 || pid == mypid)
 				continue;
 			clock_gettime(CLOCK_MONOTONIC, &now);
-			if (TIMEDIFF(now, sbfill_t0) > 3)
-				break; /* budget gate measured from fill start */
-			tryaiproc(pid, 0);
-			if (sb.n >= sb.cap)
+			if (TIMEDIFF(now, t0) > 3)
 				break;
+			if (!aiprocname(pid, 0, name, sizeof(name)))
+				continue;
+			if (already_ai(out, n, pid))
+				continue;
+			out[n].pid = pid;
+			snprintf(out[n].name, sizeof(out[n].name), "%s", name);
+			snprintf(out[n].status, sizeof(out[n].status), "%s",
+				procstatus(pid));
+			n++;
 		}
 		closedir(d);
 	}
-	return sb.n - added_before;
+	return n;
+}
+
+/* append detected AI sessions as sidebar rows */
+int
+sb_ai_sessions(void)
+{
+	SbAiSession sess[SB_AI_MAX];
+	int n, i, added = 0;
+
+	n = sb_ai_collect(sess, SB_AI_MAX);
+	for (i = 0; i < n && sb.n < sb.cap; i++, added++)
+		sb_add('s', sess[i].pid, SB_ACT_PANE,
+			sess[i].name, sess[i].status);
+	return added;
 }
