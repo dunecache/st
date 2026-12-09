@@ -196,10 +196,16 @@ int
 wmfdread(fd_set *rfd)
 {
 	WmNode *lv[64];
+	WmPane *active = wmactivepane();
 	int n, i, fd, ready = 0;
 
 	n = leaves(curtab()->root, lv, 64);
 	for (i = 0; i < n; i++) {
+		/* run() already read the active pane this wakeup; reading its
+		 * (blocking) fd again here would stall the loop until more
+		 * output arrives -- mirror wmfdset(), which excludes it */
+		if (lv[i]->pane == active)
+			continue;
 		fd = lv[i]->pane->cmdfd;
 		if (fd < 0 || lv[i]->pane->exited || !FD_ISSET(fd, rfd))
 			continue;

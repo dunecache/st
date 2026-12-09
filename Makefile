@@ -40,6 +40,7 @@ test: st
 	bash tests/vt-smoke.sh
 	bash tests/wm-smoke.sh
 	bash tests/sidebar-smoke.sh
+	bash tests/input-smoke.sh
 
 perf: st
 	bash tests/perf.sh
