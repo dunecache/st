@@ -187,9 +187,24 @@ session_restore(const char *name, SessionRow **rows, int *n)
 	sqlite3_bind_text(q, 1, name, -1, SQLITE_STATIC);
 	while (sqlite3_step(q) == SQLITE_ROW) {
 		if (cnt >= cap) {
+			SessionRow *grown;
 			cap = cap ? cap * 2 : 16;
-			out = realloc(out, cap * sizeof(*out));
-			if (!out) { sqlite3_finalize(q); return -1; }
+			grown = realloc(out, cap * sizeof(*out));
+			if (!grown) {
+				int z;
+				for (z = 0; z < cnt; z++) {
+					free((char *)out[z].wsname);
+					free((char *)out[z].project);
+					free((char *)out[z].tabname);
+					free((char *)out[z].cwd);
+					free((char *)out[z].title);
+					free((char *)out[z].cmd);
+				}
+				free(out);
+				sqlite3_finalize(q);
+				return -1;
+			}
+			out = grown;
 		}
 		SessionRow *r = &out[cnt++];
 		memset(r, 0, sizeof(*r));
@@ -199,7 +214,8 @@ session_restore(const char *name, SessionRow **rows, int *n)
 		r->tab = sqlite3_column_int(q, 3);
 		r->tabname = sqlite3_column_text(q, 4) ? strdup((const char *)sqlite3_column_text(q, 4)) : NULL;
 		r->pane = sqlite3_column_int(q, 5);
-		r->parent = sqlite3_column_type(q, 6) == SQLITE_NULL ? -1 : sqlite3_column_int(q, 6);		r->slot = sqlite3_column_int(q, 7);
+		r->parent = sqlite3_column_type(q, 6) == SQLITE_NULL ? -1 : sqlite3_column_int(q, 6);
+		r->slot = sqlite3_column_int(q, 7);
 		{
 			const char *sp = (const char *)sqlite3_column_text(q, 8);
 			r->split = (sp && sp[0] == 'v') ? 'v' : (sp && sp[0] == 'h') ? 'h' : 0;
@@ -238,10 +254,10 @@ session_restore(const char *name, SessionRow **rows, int *n)
 }
 
 int
-session_restorelatest(SessionRow **rows, int *n)
+session_restorelatest(SessionRow **rows, int *n, char *name, size_t namesz)
 {
 	sqlite3_stmt *q;
-	char name[256];
+	char nm[256] = "";
 	int rc;
 
 	if (!db)
@@ -251,11 +267,13 @@ session_restorelatest(SessionRow **rows, int *n)
 		return -1;
 	rc = sqlite3_step(q);
 	if (rc == SQLITE_ROW)
-		snprintf(name, sizeof(name), "%s", sqlite3_column_text(q, 0));
+		snprintf(nm, sizeof(nm), "%s", sqlite3_column_text(q, 0));
 	sqlite3_finalize(q);
 	if (rc != SQLITE_ROW)
 		return -1;
-	return session_restore(name, rows, n);
+	if (name && namesz)
+		snprintf(name, namesz, "%s", nm);
+	return session_restore(nm, rows, n);
 }
 
 int
@@ -305,7 +323,7 @@ int  session_open(const char *p) { (void)p; return -1; }
 void session_close(void) {}
 int  session_save(const char *n, const SessionRow *r, int c) { (void)n;(void)r;(void)c; return -1; }
 int  session_restore(const char *n, SessionRow **r, int *c) { (void)n;(void)r;(void)c; return -1; }
-int  session_restorelatest(SessionRow **r, int *c) { (void)r;(void)c; return -1; }
+int  session_restorelatest(SessionRow **r, int *c, char *nm, size_t nz) { (void)r;(void)c;(void)nm;(void)nz; return -1; }
 int  session_list(void) { return 0; }
 int  session_listbuf(char *buf, size_t sz) { if (buf && sz) buf[0] = '\0'; return 0; }
 

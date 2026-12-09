@@ -2870,11 +2870,12 @@ run:
 	if (restore_requested || (wm_restore[0] && strcmp(wm_restore, "off"))) {
 		const char *want = opt_restore ? opt_restore : wm_restore;
 		if (wmsessionenabled()) {
-			if (!opt_restore || !strcmp(want, "last"))
+			if (!strcmp(want, "last"))
 				wmrestorelatest();
-			else
+			else {
+				wmsetsessionname(want);
 				wmrestore(want);
-			wmsetsessionname(opt_restore ? opt_restore : want);
+			}
 		}
 	}
 	tnew(cols, rows);

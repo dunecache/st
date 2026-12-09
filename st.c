@@ -2942,7 +2942,7 @@ draw(void)
 
 	if (n == 1 && lv[0]->pane) {
 		/* single pane: the legacy fast path, no origin/clip indirection */
-		drawpane(lv[0]->pane, rs[0], 1, 0);
+		drawpane(lv[0]->pane, rs[0], lv[0]->pane == active, 0);
 	} else {
 		for (i = 0; i < n && i < 64; i++) {
 			if (!lv[i]->pane)

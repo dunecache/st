@@ -224,8 +224,16 @@ wmwsnew(void)
 	wss = grown;
 	wss[nws] = ws;
 	cws = nws++;
-	if (!wmnewtab())
+	/* first tab: on failure drop the workspace so the table stays valid */
+	if (!wmnewtab()) {
+		nws--;
+		cws = nws ? nws - 1 : 0;
+		free(ws->tabs);
+		free(ws->name);
+		free(ws);
+		wss[nws] = NULL;
 		return NULL;
+	}
 	return ws;
 }
 
@@ -279,31 +287,38 @@ wmfdset(fd_set *rfd, int *maxfd, WmPane *active)
 		if (fd > *maxfd)
 			*maxfd = fd;
 	}
-	/* also poll panes in background tabs so their output cannot block */
-	for (j = 0; j < wmactivewsp()->ntab; j++) {
-		WmTab *t = wmactivewsp()->tabs[j];
-		if (t == curtab())
-			continue;
-		n = leaves(t->root, lv, 64);
-		for (i = 0; i < n; i++) {
-			WmPane *p = lv[i]->pane;
-			if (p->exited && p->cmdfd >= 0 && p != active) {
-				close(p->cmdfd);
-				p->cmdfd = -1;
-			}
-			fd = p->cmdfd;
-			if (fd < 0 || (active && p == active))
+	/* also poll panes in background tabs/workspaces so their output
+	 * cannot block */
+	for (j = 0; j < nws; j++) {
+		int tj;
+		for (tj = 0; tj < wss[j]->ntab; tj++) {
+			WmTab *t = wss[j]->tabs[tj];
+			if (t == curtab())
 				continue;
-			FD_SET(fd, rfd);
-			if (fd > *maxfd)
-				*maxfd = fd;
+			n = leaves(t->root, lv, 64);
+			for (i = 0; i < n; i++) {
+				WmPane *p = lv[i]->pane;
+				if (p->exited && p->cmdfd >= 0 && p != active) {
+					close(p->cmdfd);
+					p->cmdfd = -1;
+				}
+				fd = p->cmdfd;
+				if (fd < 0 || (active && p == active))
+					continue;
+				FD_SET(fd, rfd);
+				if (fd > *maxfd)
+					*maxfd = fd;
+			}
 		}
 	}
-	/* collect dead panes first, then close: wmclose() restructures the tree
-	 * and relayouts, so mutating while walking the lv[] snapshot is unsafe */
+	/* collect dead panes of the active tab first, then close: wmclose()
+	 * restructures the tree and relayouts, so mutating while walking the
+	 * lv[] snapshot is unsafe. Background tabs only get their fd closed
+	 * (done above); their leaves are reaped when the tab becomes current. */
 	{
 		WmNode *dead[64];
 		int nd = 0;
+		n = leaves(curtab()->root, lv, 64);
 		for (i = 0; i < n && nd < 64; i++) {
 			WmPane *p = lv[i]->pane;
 			if (p->exited && p->cmdfd < 0 && p != active && p->node->parent)
@@ -335,18 +350,21 @@ wmfdread(fd_set *rfd)
 		ttyread();
 		ready = 1;
 	}
-	for (j = 0; j < wmactivewsp()->ntab; j++) {
-		WmTab *t = wmactivewsp()->tabs[j];
-		if (t == curtab())
-			continue;
-		n = leaves(t->root, lv, 64);
-		for (i = 0; i < n; i++) {
-			fd = lv[i]->pane->cmdfd;
-			if (fd < 0 || lv[i]->pane->exited || !FD_ISSET(fd, rfd))
+	for (j = 0; j < nws; j++) {
+		int tj;
+		for (tj = 0; tj < wss[j]->ntab; tj++) {
+			WmTab *t = wss[j]->tabs[tj];
+			if (t == curtab())
 				continue;
-			stsetpane(lv[i]->pane);
-			ttyread();
-			ready = 1;
+			n = leaves(t->root, lv, 64);
+			for (i = 0; i < n; i++) {
+				fd = lv[i]->pane->cmdfd;
+				if (fd < 0 || lv[i]->pane->exited || !FD_ISSET(fd, rfd))
+					continue;
+				stsetpane(lv[i]->pane);
+				ttyread();
+				ready = 1;
+			}
 		}
 	}
 	if (ready)
@@ -371,15 +389,18 @@ wmreapexited(pid_t p)
 	WmNode *lv[64];
 	int n, i, j;
 
-	for (j = 0; j < wmactivewsp()->ntab; j++) {
-		n = leaves(wmactivewsp()->tabs[j]->root, lv, 64);
-		for (i = 0; i < n; i++) {
-			WmPane *pane = lv[i]->pane;
-			if (pane && pane->pid == p && pane != wmpane) {
-				/* mark only: closing the fd here would invalidate the fd_set
-				 * that the interrupted pselect is still using */
-				pane->exited = 1;
-				return pane;
+	for (j = 0; j < nws; j++) {
+		int tj;
+		for (tj = 0; tj < wss[j]->ntab; tj++) {
+			n = leaves(wss[j]->tabs[tj]->root, lv, 64);
+			for (i = 0; i < n; i++) {
+				WmPane *pane = lv[i]->pane;
+				if (pane && pane->pid == p && pane != wmpane) {
+					/* mark only: closing the fd here would invalidate the fd_set
+					 * that the interrupted pselect is still using */
+					pane->exited = 1;
+					return pane;
+				}
 			}
 		}
 	}
@@ -767,11 +788,13 @@ wmrestorelatest(void)
 {
 	SessionRow *rows;
 	int n;
+	char name[64];
 
 	if (!session_available())
 		return;
-	if (session_restorelatest(&rows, &n) < 0)
+	if (session_restorelatest(&rows, &n, name, sizeof(name)) < 0)
 		return;
+	wmsetsessionname(name);
 	wmrebuild(rows, n);
 	free(rows);
 }
@@ -825,10 +848,11 @@ void
 wmspawnpending(void)
 {
 	WmNode *lv[64];
-	int n, i, j;
+	int n, i, j, w;
 
-	for (j = 0; j < wmactivewsp()->ntab; j++) {
-		n = leaves(wmactivewsp()->tabs[j]->root, lv, 64);
+	for (w = 0; w < nws; w++)
+	for (j = 0; j < wss[w]->ntab; j++) {
+		n = leaves(wss[w]->tabs[j]->root, lv, 64);
 		for (i = 0; i < n; i++) {
 			WmPane *p = lv[i]->pane;
 			if (p && p->cmdfd < 0) {
@@ -837,7 +861,7 @@ wmspawnpending(void)
 				ttynewpane(p, p->cwd, NULL, NULL, NULL, NULL);
 			}
 		}
-		relayouttab(wmactivewsp()->tabs[j]);
+		relayouttab(wss[w]->tabs[j]);
 	}
 	stsetpane(wmpane);
 	wmupdateproject();
@@ -885,7 +909,13 @@ wmipccommand(char *line, char *out, size_t outsz)
 			snprintf(out, outsz, "OK\n%d\n.\n", ws->id);
 		} else if (!strcmp(arg, "switch")) {
 			char *id = strtok_r(NULL, " \t\n", &save);
-			int n = id ? atoi(id) : -1;
+			int n = id ? atoi(id) : -1, k;
+			for (k = 0; k < nws && wss[k]->id != n; k++)
+				;
+			if (k == nws) {
+				snprintf(out, outsz, "ERR 400 no such workspace\n");
+				return 400;
+			}
 			wmwsactivate(n);
 			snprintf(out, outsz, "OK\n.\n");
 		} else if (!strcmp(arg, "rename")) {
@@ -896,8 +926,14 @@ wmipccommand(char *line, char *out, size_t outsz)
 			snprintf(out, outsz, "OK\n.\n");
 		} else if (!strcmp(arg, "close")) {
 			char *id = strtok_r(NULL, " \t\n", &save);
-			if (id)
-				wmwsclose(atoi(id));
+			int n = id ? atoi(id) : -1, k;
+			for (k = 0; k < nws && wss[k]->id != n; k++)
+				;
+			if (k == nws) {
+				snprintf(out, outsz, "ERR 400 no such workspace\n");
+				return 400;
+			}
+			wmwsclose(n);
 			snprintf(out, outsz, "OK\n.\n");
 		} else
 			snprintf(out, outsz, "OK\n.\n");
@@ -939,7 +975,7 @@ wmipccommand(char *line, char *out, size_t outsz)
 		} else if (!strcmp(arg, "switch")) {
 			char *id = strtok_r(NULL, " \t\n", &save);
 			int n = id ? atoi(id) : -1;
-			if (n < 0 || n >= wmactivewsp()->ntab) {
+			if (n < 0) {
 				snprintf(out, outsz, "ERR 400 bad argument\n");
 				return 400;
 			}
@@ -1482,12 +1518,21 @@ wmwsactivate(int id)
 }
 
 void
-wmtabactivate(int ws, int tab)
+wmtabactivate(int ws, int tabid)
 {
-	if (ws != wmactivewsp()->id || tab < 0 || tab >= wmactivewsp()->ntab)
+	int i, idx = -1, wi = -1;
+
+	for (i = 0; i < nws; i++)
+		if (wss[i]->id == ws) { wi = i; break; }
+	if (wi < 0)
 		return;
-	wmactivewsp()->ctab = tab;
-	wmactivate(wmactivewsp()->tabs[tab]->active->pane);
+	for (i = 0; i < wss[wi]->ntab; i++)
+		if (wss[wi]->tabs[i]->id == tabid) { idx = i; break; }
+	if (idx < 0)
+		return;
+	cws = wi;
+	wss[wi]->ctab = idx;
+	wmactivate(wss[wi]->tabs[idx]->active->pane);
 	wmmarkdirty();
 }
 
@@ -1533,6 +1578,7 @@ wmwsclose(int id)
 {
 	WmWs *ws = NULL;
 	int i, j, k;
+	sigset_t chld, old;
 
 	if (nws <= 1)
 		return;
@@ -1540,8 +1586,13 @@ wmwsclose(int id)
 		if (wss[i]->id == id) { ws = wss[i]; k = i; break; }
 	if (!ws)
 		return;
+	sigemptyset(&chld);
+	sigaddset(&chld, SIGCHLD);
+	sigprocmask(SIG_BLOCK, &chld, &old);
 	if (cws == k)
 		cws = (k + 1 < nws) ? k + 1 : k - 1;
+	else if (k < cws)
+		cws--;
 	for (j = 0; j < ws->ntab; j++) {
 		WmTab *t = ws->tabs[j];
 		WmNode *lv[64];
@@ -1562,6 +1613,7 @@ wmwsclose(int id)
 	nws--;
 	wmactivate(wmactivewsp()->tabs[wmactivewsp()->ctab]->active->pane);
 	wmmarkdirty();
+	sigprocmask(SIG_SETMASK, &old, NULL);
 }
 
 void
