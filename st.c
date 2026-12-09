@@ -2895,10 +2895,37 @@ drawregion(int x1, int y1, int x2, int y2)
 	}
 }
 
+/* draw one pane's contents; when clipped, apply the pane's origin and clip */
+static void
+drawpane(WmPane *pane, WmRect r, int active, int clipped)
+{
+	int cx;
+
+	stsetpane(pane);
+	if (clipped) {
+		xsetdraworigin(r.x, r.y);
+		xsetdrawclip(r.x, r.y, r.w, r.h);
+	}
+
+	cx = term.c.x;
+	LIMIT(term.ocx, 0, term.col-1);
+	LIMIT(term.ocy, 0, term.row-1);
+	if (term.line[term.ocy][term.ocx].mode & ATTR_WDUMMY)
+		term.ocx--;
+	if (term.line[term.c.y][cx].mode & ATTR_WDUMMY)
+		cx--;
+
+	drawregion(0, 0, term.col, term.row);
+	if (active && term.scr == 0)
+		xdrawcursor(cx, term.c.y, term.line[term.c.y][cx],
+				term.ocx, term.ocy, term.line[term.ocy][term.ocx],
+				term.line[term.ocy], term.col);
+	term.ocx = cx, term.ocy = term.c.y;
+}
+
 void
 draw(void)
 {
-	int cx = term.c.x;
 	WmRect rs[64];
 	WmNode *lv[64];
 	int n, i;
@@ -2913,33 +2940,18 @@ draw(void)
 			(WmRect){0, 0, wmwinwidth(), wmwinheight()}, rs, 64);
 	wmleaves(lv, 64);
 
-	for (i = 0; i < n && i < 64; i++) {
-		WmPane *pane = lv[i]->pane;
-
-		if (!pane)
-			continue;
-		stsetpane(pane);
-		xsetdraworigin(rs[i].x, rs[i].y);
-		xsetdrawclip(rs[i].x, rs[i].y, rs[i].w, rs[i].h);
-
-		cx = term.c.x;
-		LIMIT(term.ocx, 0, term.col-1);
-		LIMIT(term.ocy, 0, term.row-1);
-		if (term.line[term.ocy][term.ocx].mode & ATTR_WDUMMY)
-			term.ocx--;
-		if (term.line[term.c.y][cx].mode & ATTR_WDUMMY)
-			cx--;
-
-		drawregion(0, 0, term.col, term.row);
-		if (pane == active && term.scr == 0)
-			xdrawcursor(cx, term.c.y, term.line[term.c.y][cx],
-					term.ocx, term.ocy, term.line[term.ocy][term.ocx],
-					term.line[term.ocy], term.col);
-		term.ocx = cx, term.ocy = term.c.y;
+	if (n == 1 && lv[0]->pane) {
+		/* single pane: the legacy fast path, no origin/clip indirection */
+		drawpane(lv[0]->pane, rs[0], 1, 0);
+	} else {
+		for (i = 0; i < n && i < 64; i++) {
+			if (!lv[i]->pane)
+				continue;
+			drawpane(lv[i]->pane, rs[i], lv[i]->pane == active, 1);
+		}
+		xsetdraworigin(0, 0);
+		xsetdrawclip(0, 0, 0, 0);
 	}
-
-	xsetdraworigin(0, 0);
-	xsetdrawclip(0, 0, 0, 0);
 	stsetpane(active);
 	if (wmmodeget())
 		xdrawoverlay();
