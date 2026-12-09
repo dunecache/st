@@ -22,6 +22,17 @@ static int wmbuflen;
 static int wmdirty;
 static struct timespec wmdirtyts;
 static char wmsessname[64] = "default";
+static WmPane *wmqtgt[64];   /* quick-switch row -> pane */
+static int wmqn;
+
+static void
+wmquickset(WmPane **t, int n)
+{
+	int i;
+	for (i = 0; i < n && i < 64; i++)
+		wmqtgt[i] = t[i];
+	wmqn = n < 64 ? n : 64;
+}
 static int wmwidth, wmheight;
 static int wmcellw = 1, wmcellh = 1;
 static int wmnextid = 1;
@@ -924,8 +935,18 @@ wmipccommand(char *line, char *out, size_t outsz)
 			snprintf(out, outsz, "OK\n.\n");
 		} else
 			snprintf(out, outsz, "OK\n.\n");
-	} else if (!strcmp(verb, "pane") && arg) {
-		if (!strcmp(arg, "split")) {
+	} else if ((!strcmp(verb, "pane") || !strcmp(verb, "term")) && arg) {
+		if (!strcmp(arg, "list")) {
+			WmNode *lv[64];
+			int nl = leaves(curtab()->root, lv, 64), x;
+			snprintf(out, outsz, "OK\n");
+			for (x = 0; x < nl; x++)
+				snprintf(out + strlen(out), outsz - strlen(out),
+					"%d\t%s\t%d\n", x,
+					lv[x]->pane->title ? lv[x]->pane->title : "shell",
+					(int)lv[x]->pane->pid);
+			snprintf(out + strlen(out), outsz - strlen(out), ".\n");
+		} else if (!strcmp(arg, "new") || !strcmp(arg, "split")) {
 			char *dir = strtok_r(NULL, " \t\n", &save);
 			if (!dir || !strcmp(dir, "h"))
 				wmsplit(wmpane, 'h');
@@ -935,6 +956,16 @@ wmipccommand(char *line, char *out, size_t outsz)
 				snprintf(out, outsz, "ERR 400 bad argument\n");
 				return 400;
 			}
+			snprintf(out, outsz, "OK\n.\n");
+		} else if (!strcmp(arg, "kill")) {
+			char *id = strtok_r(NULL, " \t\n", &save);
+			WmNode *lv[64];
+			int n = id ? atoi(id) : -1, nl = leaves(curtab()->root, lv, 64);
+			if (n < 0 || n >= nl || !lv[n]->parent) {
+				snprintf(out, outsz, "ERR 409 cannot kill\n");
+				return 409;
+			}
+			wmclose(lv[n]);
 			snprintf(out, outsz, "OK\n.\n");
 		} else if (!strcmp(arg, "close")) {
 			if (wmpane->node->parent)
@@ -978,6 +1009,8 @@ wmipccommand(char *line, char *out, size_t outsz)
 	} else if (!strcmp(verb, "wm") && arg) {
 		if (!strcmp(arg, "enter"))
 			wmmode = WM_MENU;
+		else if (!strcmp(arg, "quick"))
+			wmmode = WM_QUICK, wmsel = 0;
 		else if (!strcmp(arg, "exit"))
 			wmmode = WM_OFF;
 		else if (!strcmp(arg, "sidebar")) {
@@ -1054,6 +1087,33 @@ wmoverlaylines(char **lines, int *nsel, int *n)
 		return 1;
 	}
 
+	if (wmmode == WM_QUICK) {
+		static char qrows[64][96];
+		static WmPane *qtgt[64];
+		int q = 0, wi, ti, pi;
+		for (wi = 0; wi < nws && q < 63; wi++) {
+			snprintf(qrows[q], 96, "%s%s",
+				wss[wi]->name, wi == cws ? " *" : "");
+			qtgt[q++] = NULL;
+			for (ti = 0; ti < wss[wi]->ntab && q < 63; ti++) {
+				WmNode *ql[64];
+				int qn = leaves(wss[wi]->tabs[ti]->root, ql, 64);
+				for (pi = 0; pi < qn && q < 63; pi++) {
+					snprintf(qrows[q], 96, "  %s %d: %s",
+						wss[wi]->tabs[ti]->name ? wss[wi]->tabs[ti]->name : "tab",
+						pi, ql[pi]->pane->title ? ql[pi]->pane->title : "shell");
+					qtgt[q++] = ql[pi]->pane;
+				}
+			}
+		}
+		for (i = 0; i < q; i++)
+			lines[i] = qrows[i];
+		wmquickset(qtgt, q);
+		*n = q;
+		*nsel = wmsel % (q ? q : 1);
+		return 1;
+	}
+
 	k = leaves(t->root, lv, 64);
 	for (i = 0; i < k && i < 63; i++) {
 		static char rows[64][96];
@@ -1117,6 +1177,24 @@ wmkey(XKeyEvent *e, KeySym ksym, char *buf, int len)
 		if (ksym == XK_Escape) {
 			wmmode = WM_OFF;
 		} else if (ksym == XK_Return) {
+			if (wmmode == WM_QUICK && wmsel >= 0 && wmsel < wmqn && wmqtgt[wmsel]) {
+				WmPane *tp = wmqtgt[wmsel];
+				int wi, ti;
+				wmmode = WM_OFF;
+				for (wi = 0; wi < nws; wi++) {
+					for (ti = 0; ti < wss[wi]->ntab; ti++) {
+						WmNode *ql[64];
+						int qn = leaves(wss[wi]->tabs[ti]->root, ql, 64), pi;
+						for (pi = 0; pi < qn; pi++)
+							if (ql[pi]->pane == tp) {
+								cws = wi;
+								wss[wi]->ctab = ti;
+								wmactivate(tp);
+								goto done;
+							}
+					}
+				}
+			}
 			wmmode = WM_OFF;
 			wmactivate(wmpane);
 		} else if (ksym == 's') {
@@ -1142,6 +1220,8 @@ wmkey(XKeyEvent *e, KeySym ksym, char *buf, int len)
 		tfulldirt();
 		return 1;
 	}
+done:
+	return 1;
 }
 
 void
