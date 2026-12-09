@@ -1,6 +1,6 @@
-{ lib, stdenv, fetchurl, pkg-config, fontconfig, freetype, libX11, libXft
-, harfbuzz, gd, glib, ncurses, writeText, conf ? null, patches ? [ ]
-, extraLibs ? [ ], nixosTests }:
+{ lib, stdenv, fetchurl, pkg-config, makeWrapper, fontconfig, freetype, libX11
+, libXft, harfbuzz, gd, glib, sqlite, ncurses, writeText, conf ? null
+, patches ? [ ], extraLibs ? [ ], nixosTests }:
 
 stdenv.mkDerivation rec {
   pname = "st-snazzy";
@@ -21,8 +21,12 @@ stdenv.mkDerivation rec {
 
   makeFlags = [ "PKG_CONFIG=${stdenv.cc.targetPrefix}pkg-config" ];
 
-  nativeBuildInputs = [ pkg-config ncurses fontconfig freetype ];
-  buildInputs = [ libX11 libXft harfbuzz gd glib ] ++ extraLibs;
+  nativeBuildInputs = [ pkg-config makeWrapper ncurses fontconfig freetype ];
+  buildInputs = [ libX11 libXft harfbuzz gd glib sqlite ] ++ extraLibs;
+
+  postFixup = ''
+    wrapProgram $out/bin/st --unset LD_LIBRARY_PATH
+  '';
 
   preInstall = ''
     export TERMINFO=$out/share/terminfo

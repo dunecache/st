@@ -4,6 +4,7 @@
 #define WM_H
 
 #include <sys/types.h>
+#include <sys/select.h>
 
 #include <X11/Xlib.h>
 #include <X11/keysym.h>

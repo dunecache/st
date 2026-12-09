@@ -28,6 +28,7 @@
             harfbuzz
             gd
             glib
+            sqlite
           ];
         };
 
