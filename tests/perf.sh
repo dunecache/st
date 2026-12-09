@@ -77,9 +77,10 @@ awk -v c="$cpu" -v m="$MAX_IDLE_CPU" 'BEGIN { exit !(c <= m) }' \
 tmpbase=${TMPDIR:-/tmp}
 export XDG_RUNTIME_DIR="$tmpbase/st-perf-$$"
 mkdir -p "$XDG_RUNTIME_DIR"
+export XDG_STATE_HOME="$tmpbase/st-perf-state-$$"
 "$ST" -e sh -c 'sleep 60' >/dev/null 2>&1 &
 SPID=$!
-trap 'kill $XPID $SPID 2>/dev/null; rm -rf "$XDG_RUNTIME_DIR"' EXIT
+trap 'kill $XPID $SPID 2>/dev/null; rm -rf "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME"' EXIT
 sleep 2
 SOCK="$XDG_RUNTIME_DIR/st/latest"
 for _ in $(seq 20); do [ -S "$SOCK" ] && break; sleep 0.2; done

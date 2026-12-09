@@ -10,6 +10,7 @@ command -v python3 >/dev/null || { echo "SKIP: python3 not found"; exit 0; }
 
 TMP=$(mktemp -d)
 export XDG_RUNTIME_DIR="$TMP/rt"; mkdir -p "$XDG_RUNTIME_DIR"
+export XDG_STATE_HOME="$TMP/state"
 DISP=:96
 Xvfb $DISP -screen 0 800x600x24 >/dev/null 2>&1 &
 XPID=$!

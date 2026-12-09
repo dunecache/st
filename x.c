@@ -206,6 +206,15 @@ static int match(uint, uint);
 static void run(void);
 static void usage(void);
 
+static volatile sig_atomic_t quitflag;
+
+static void
+onsignal(int sig)
+{
+	(void)sig;
+	quitflag = 1;
+}
+
 static void (*handler[LASTEvent])(XEvent *) = {
 	[KeyPress] = kpress,
 	[ClientMessage] = cmessage,
@@ -2464,13 +2473,29 @@ run(void)
 				timeout = remain;
 		}
 
+		/* fold the 500ms autosave deadline into the wait so an idle loop
+		 * still wakes to flush a dirty session */
+		if (wmsessionpending()) {
+			double remain = wmflushremain();
+			if (remain <= 0) {
+				wmflushsession();
+			} else if (timeout < 0 || remain < timeout) {
+				timeout = remain;
+			}
+		}
+
 		seltv.tv_sec = timeout / 1E3;
 		seltv.tv_nsec = 1E6 * (timeout - 1E3 * seltv.tv_sec);
 		tv = timeout >= 0 ? &seltv : NULL;
 
 		if (pselect(maxfd+1, &rfd, NULL, NULL, tv, NULL) < 0) {
-			if (errno == EINTR)
+			if (errno == EINTR) {
+				if (quitflag) {
+					wmflushsession();
+					exit(0);
+				}
 				continue;
+			}
 			die("select failed: %s\n", strerror(errno));
 		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
@@ -2798,6 +2823,8 @@ run:
 	XSetLocaleModifiers("");
         xrdb_load();
 	signal(SIGUSR1, reload);
+	signal(SIGTERM, onsignal);
+	signal(SIGHUP, onsignal);
 
 	if(!(xw.dpy = XOpenDisplay(NULL)))
 		die("Can't open display\n");
@@ -2807,17 +2834,27 @@ run:
 	rows = MAX(rows, 1);
 	signal(SIGUSR1, reload);
 	wminit();
-	if (opt_restore) {
-		char path[PATH_MAX], *dir;
+	atexit(wmflushsession);
+	if (wmsessionenabled()) {
+		const char *path = wmsessionpath();
+		char dir[PATH_MAX], *slash;
 
-		dir = getenv("XDG_STATE_HOME");
-		if (dir && *dir)
-			snprintf(path, sizeof(path), "%s/st/st.sqlite3", dir);
-		else
-			snprintf(path, sizeof(path), "%s/.local/state/st/st.sqlite3",
-				getenv("HOME") ? getenv("HOME") : ".");
-		if (session_open(path) == 0)
-			wmrestore(opt_restore);
+		snprintf(dir, sizeof(dir), "%s", path);
+		if ((slash = strrchr(dir, '/'))) {
+			*slash = '\0';
+			wmmkdirp(dir);
+		}
+		session_open(path);
+	}
+	if (opt_restore || (wm_restore[0] && strcmp(wm_restore, "off"))) {
+		const char *want = opt_restore ? opt_restore : wm_restore;
+		if (wmsessionenabled()) {
+			if (!strcmp(want, "last"))
+				wmrestore("default");
+			else
+				wmrestore(want);
+			wmsetsessionname(want);
+		}
 	}
 	tnew(cols, rows);
 	xinit(cols, rows);

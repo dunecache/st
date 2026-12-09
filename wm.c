@@ -18,6 +18,9 @@ static int wmmode = WM_OFF;
 static int wmsel;        /* overlay selection */
 static char wmbuf[128];  /* rename buffer */
 static int wmbuflen;
+static int wmdirty;
+static struct timespec wmdirtyts;
+static char wmsessname[64] = "default";
 static int wmwidth, wmheight;
 static int wmcellw = 1, wmcellh = 1;
 static int wmnextid = 1;
@@ -365,6 +368,59 @@ wmpaneofpid(int pid)
 	}
 	return -1;
 }
+/* session persistence is active only when configured, the profile allows it,
+ * and SQLite support is compiled in */
+int
+wmsessionenabled(void)
+{
+	extern int wm_session_enabled;
+	extern WmProfile wmprofiles[];
+	extern int wmprofile;
+
+	return wm_session_enabled && wmprofiles[wmprofile].persist &&
+		session_available();
+}
+
+/* mkdir -p for the session path's parent directory */
+void
+wmmkdirp(const char *path)
+{
+	char tmp[PATH_MAX], *p;
+	struct stat sb;
+
+	if (!path || !*path)
+		return;
+	snprintf(tmp, sizeof(tmp), "%s", path);
+	for (p = tmp + 1; *p; p++) {
+		if (*p != '/')
+			continue;
+		*p = '\0';
+		if (stat(tmp, &sb) != 0)
+			mkdir(tmp, 0700);
+		*p = '/';
+	}
+	if (stat(tmp, &sb) != 0)
+		mkdir(tmp, 0700);
+}
+
+/* resolved database path: config override, else XDG state dir */
+const char *
+wmsessionpath(void)
+{
+	extern char wm_session_path[];
+	static char path[PATH_MAX];
+	char *dir;
+
+	if (wm_session_path[0])
+		return wm_session_path;
+	dir = getenv("XDG_STATE_HOME");
+	if (dir && *dir)
+		snprintf(path, sizeof(path), "%s/st/st.sqlite3", dir);
+	else
+		snprintf(path, sizeof(path), "%s/.local/state/st/st.sqlite3",
+			getenv("HOME") ? getenv("HOME") : ".");
+	return path;
+}
 
 int
 wmmodeget(void)
@@ -517,8 +573,7 @@ wmsave(const char *name)
 	int n;
 
 	if (!session_available())
-		return;
-	wmrefreshcwd();
+		return;	wmrefreshcwd();
 	if (wmflatten(&rows, &n) < 0)
 		return;
 	session_save(name, rows, n);
@@ -537,6 +592,50 @@ wmrestore(const char *name)
 		return;
 	wmrebuild(rows, n);
 	free(rows);
+}
+
+void
+wmmarkdirty(void)
+{
+	wmdirty = 1;
+	clock_gettime(CLOCK_MONOTONIC, &wmdirtyts);
+}
+
+void
+wmsetsessionname(const char *name)
+{
+	if (!name || !*name)
+		return;
+	snprintf(wmsessname, sizeof(wmsessname), "%s", name);
+}
+
+/* flush pending structural changes to the session database */
+void
+wmflushsession(void)
+{
+	if (!wmdirty || !wmsessionenabled())
+		return;
+	wmsave(wmsessname);
+	wmdirty = 0;
+}
+
+/* is there a dirty session waiting on the autosave deadline? */
+int
+wmsessionpending(void)
+{
+	return wmdirty && wmsessionenabled();
+}
+
+/* milliseconds left before the 500ms autosave deadline (<= 0 means due) */
+double
+wmflushremain(void)
+{
+	struct timespec now;
+	double ms;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	ms = 500 - TIMEDIFF(now, wmdirtyts);
+	return ms;
 }
 
 /* spawn a shell for every visible leaf that has no pty yet (restored panes) */
@@ -999,6 +1098,7 @@ wmsplit(WmPane *p, int dir)
 	p->node = old;
 
 	spawnpane(np, NULL);
+	wmmarkdirty();
 }
 
 /* remove leaf n, promoting its sibling */
@@ -1045,6 +1145,7 @@ wmclose(WmNode *n)
 	stsetpane(wmpane);
 	relayout();
 	sigprocmask(SIG_SETMASK, &old, NULL);
+	wmmarkdirty();
 }
 
 void
@@ -1056,6 +1157,7 @@ wmratio(WmNode *n, float delta)
 	if (n->ratio < 0.1f) n->ratio = 0.1f;
 	if (n->ratio > 0.9f) n->ratio = 0.9f;
 	relayout();
+	wmmarkdirty();
 }
 
 static void
@@ -1075,6 +1177,7 @@ wmequalize(WmTab *t)
 		return;
 	equalize(t->root);
 	relayout();
+	wmmarkdirty();
 }
 
 void
@@ -1083,6 +1186,7 @@ wmwsactivate(int id)
 	if (id != defaultws->id)
 		return;
 	wmactivate(defaultws->tabs[defaultws->ctab]->active->pane);
+	wmmarkdirty();
 }
 
 void
@@ -1092,6 +1196,7 @@ wmtabactivate(int ws, int tab)
 		return;
 	defaultws->ctab = tab;
 	wmactivate(defaultws->tabs[tab]->active->pane);
+	wmmarkdirty();
 }
 
 void
@@ -1108,6 +1213,7 @@ wmtabrename(int tabid, const char *name)
 		defaultws->tabs[i]->name = xstrdup(name);
 		if (i == defaultws->ctab)
 			wmsettitle();
+		wmmarkdirty();
 		return;
 	}
 }
@@ -1120,6 +1226,7 @@ wmwsrename(int wsid, const char *name)
 	free(defaultws->name);
 	defaultws->name = xstrdup(name);
 	wmsettitle();
+	wmmarkdirty();
 }
 
 void
