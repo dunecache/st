@@ -59,7 +59,7 @@ sudo make uninstall
 make clean
 ```
 
-The Makefile compiles all sources in `SRC` (`st.c`, `x.c`, `boxdraw.c`, `hb.c`, `wm.c`, `session.c`, `ipc.c`, `palette.c`, `sidebar.c`). It links against X11, Xft, fontconfig, freetype2, harfbuzz, glib-2.0, sqlite, gd, and libutil. See `config.mk` for exact flags.
+The Makefile compiles the sources listed in `SRC`. It links against X11, Xft, fontconfig, freetype2, harfbuzz, glib-2.0, sqlite, gd, and libutil. See `config.mk` for exact flags.
 
 Scrollback capacity is `HISTSIZE` (default 2000, defined in `st.h`). Override it at build time, for example `make CPPFLAGS=-DHISTSIZE=5000`; `config.mk` has a commented example.
 
@@ -84,7 +84,7 @@ See `st.1` and `xresources` for the full option list and example color scheme.
 Automated harnesses live in `tests/` and run under `bash` (they use `read -t`/`-d`, `seq`, `date +%s%N`, so they are not POSIX `sh`). `Xvfb` must be available.
 
 ```sh
-make test    # vt-smoke + wm-smoke + sidebar-smoke under a private Xvfb
+make test    # vt-smoke + wm-smoke + sidebar-smoke under Xvfb
 make perf    # startup latency, idle CPU, and VmRSS budgets (env-overridable)
 ```
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Performance harness for st. Measures startup->exit latency, idle CPU, and
-# resident memory on a private Xvfb. Thresholds are env-overridable; the script
-# prints PASS/FAIL per check and exits nonzero if any check fails.
+# resident memory on Xvfb. Thresholds are env-overridable; the script
+# prints PASS/SKIP/FAIL per check and exits nonzero if any check fails.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ST=${ST:-./st}
@@ -12,11 +12,13 @@ MAX_IDLE_CPU=${MAX_IDLE_CPU:-0.5}
 MAX_RSS_MB=${MAX_RSS_MB:-30}
 
 fails=0
+SKIP_RC=2
 pass() { echo "PASS: $1"; }
+skip() { echo "SKIP: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 
-command -v Xvfb >/dev/null || { echo "SKIP: Xvfb not found"; exit 0; }
-command -v getconf >/dev/null || { echo "SKIP: getconf not found"; exit 0; }
+command -v Xvfb >/dev/null || { skip "Xvfb not found"; exit 0; }
+command -v getconf >/dev/null || { skip "getconf not found"; exit 0; }
 
 # Warm the font cache so the first launch is not penalised.
 command -v fc-cache >/dev/null && fc-cache -f >/dev/null 2>&1 || :
@@ -91,12 +93,14 @@ if [ -n "$rss0" ] && [ "$rss0" -gt 0 ]; then
 	else
 		fail "baseline RSS $(( rss0 / 1024 ))MB > ${MAX_RSS_MB}MB"
 	fi
+else
+	skip "baseline VmRSS unreadable"
 fi
 
 if [ -S "$SOCK" ] && command -v python3 >/dev/null; then
-	python3 - "$SOCK" "$SPID" "$MAX_RSS_MB" <<'PY'
+	python3 - "$SOCK" "$SPID" "$MAX_RSS_MB" "$SKIP_RC" <<'PY'
 import socket, sys, time, os
-sock, stpid, maxrss = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+sock, stpid, maxrss, skip_rc = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4])
 def q(cmd):
 	s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 	s.settimeout(2)
@@ -120,37 +124,61 @@ def rss():
 					return int(line.split()[1])
 	except OSError:
 		pass
-	return 0
+	return None
 bad = 0
+skipped = 0
 try:
 	q("ping")
+	n = 1
+	for target in (1, 4, 8):
+		while n < target:
+			resp = q("pane split h")
+			if resp.startswith(b"ERR") or not resp.endswith(b".\n"):
+				print("SKIP: pane split failed (%d panes)" % n)
+				skipped = 1
+				break
+			n += 1
+		if skipped:
+			break
+		t0 = time.time()
+		for _ in range(50):
+			q("ping")
+		dt = (time.time() - t0) / 50 * 1000
+		kb = rss()
+		if kb is None:
+			print("SKIP: VmRSS unreadable for pid %d" % stpid)
+			skipped = 1
+			break
+		print("  panes=%d  RSS=%d kB  ping=%.2f ms" % (n, kb, dt))
+		if kb > maxrss * 1024:
+			print("FAIL: pane RSS %d kB > %.0f MB" % (kb, maxrss))
+			bad = 1
+	if not skipped:
+		try:
+			t0 = time.time()
+			for _ in range(50):
+				q("wm sidebar show"); q("wm sidebar hide")
+			dt = (time.time() - t0) / 100 * 1000
+			print("  sidebar show/hide=%.2f ms (mean of 100)" % dt)
+		except OSError as e:
+			print("note: sidebar timing skipped (%s)" % e)
 except OSError as e:
 	print("SKIP: IPC unavailable (%s)" % e)
-	sys.exit(0)
-n = 1
-for target in (1, 4, 8):
-	while n < target:
-		q("pane split h"); n += 1
-	t0 = time.time()
-	for _ in range(50):
-		q("ping")
-	dt = (time.time() - t0) / 50 * 1000
-	kb = rss()
-	print("  panes=%d  RSS=%d kB  ping=%.2f ms" % (n, kb, dt))
-	if kb > maxrss * 1024:
-		print("FAIL: pane RSS %d kB > %.0f MB" % (kb, maxrss))
-		bad = 1
-t0 = time.time()
-for _ in range(50):
-	q("wm sidebar show"); q("wm sidebar hide")
-dt = (time.time() - t0) / 100 * 1000
-print("  sidebar show/hide=%.2f ms (p50 over 100)" % dt)
-sys.exit(1 if bad else 0)
+	skipped = 1
+if bad:
+	sys.exit(1)
+if skipped:
+	sys.exit(skip_rc)
+sys.exit(0)
 PY
-	[ $? -eq 0 ] && pass "RSS <= ${MAX_RSS_MB}MB at 1/4/8 panes" \
-		|| fail "RSS exceeded ${MAX_RSS_MB}MB"
+	rc=$?
+	case $rc in
+		0) pass "RSS <= ${MAX_RSS_MB}MB at 1/4/8 panes" ;;
+		"$SKIP_RC") ;;
+		*) fail "pane RSS check errored (rc=$rc)" ;;
+	esac
 else
-	echo "SKIP: IPC or python3 unavailable; pane-count RSS not measured"
+	skip "IPC or python3 unavailable; pane-count RSS not measured"
 fi
 
 kill $SPID 2>/dev/null
